@@ -22,4 +22,14 @@ class Debtor extends Model
     {
         return $this->hasMany(Debt::class);
     }
+
+    public function mainDebts(): HasMany
+    {
+        return $this->hasMany(Debt::class)->where('store_type', 'main');
+    }
+
+    public function cardDebts(): HasMany
+    {
+        return $this->hasMany(Debt::class)->where('store_type', 'cards');
+    }
 }

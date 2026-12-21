@@ -45,11 +45,18 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
     ];
 
     if (isSupervisor) {
-        sidebarNavItems.push({
-            title: t('nav.cashiers'),
-            href: '/cashiers-management',
-            icon: null,
-        });
+        sidebarNavItems.push(
+            {
+                title: t('nav.cashiers'),
+                href: '/cashiers-management',
+                icon: null,
+            },
+            {
+                title: 'Store & Partners',
+                href: '/settings/store',
+                icon: null,
+            }
+        );
     }
 
     return (

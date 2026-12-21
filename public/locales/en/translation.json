@@ -81,6 +81,8 @@
       "loggedInAs": "You are logged in as {{role}}",
       "stats": {
           "todaySales": "Today's Sales",
+          "todayMainProfit": "Today's Store Profit",
+          "mainDebtBalance": "Main Store Debts",
           "products": "Products",
           "transactions": "Transactions",
           "users": "Users"
@@ -516,6 +518,13 @@
   "reports": {
       "title": "Reports",
       "salesReports": "Sales Reports",
+      "separateLedgerNote": "Main Store (partners) and Card Store (100% owner) are calculated strictly separately.",
+      "mainStoreTab": "Partners Profit",
+      "cardStoreTab": "100% Owner Profit",
+      "cashCollected": "Cash Collected",
+      "outstandingDebt": "Outstanding Debt",
+      "sharePercent": "Share",
+      "shareAmount": "Profit Share",
       "printReport": "Print Report",
       "startDate": "Start Date",
       "endDate": "End Date",
@@ -735,5 +744,91 @@
     "selectReceiver": "Select Receiver Account",
     "insufficientFunds": "Insufficient funds in sender account",
     "sufficientFunds": "Sufficient funds available"
+  },
+  "ledgers": {
+    "label": "Ledger",
+    "main": "Main Store",
+    "cards": "Card Store",
+    "mainDesc": "Partnership store revenue, profit, and debts",
+    "cardsDesc": "Personal cards business (Korek, Zain, Asiacell, SSL, FTTH) with separate profit and debts",
+    "mainDebt": "Main Store Debt",
+    "cardDebt": "Card Store Debt",
+    "addMainDebt": "Add Store Debt"
+  },
+  "cards": {
+    "title": "Card Store Inventory",
+    "nav": {
+      "cashier": "Card Cashier",
+      "inventory": "Cards Stock",
+      "sales": "Card Sales",
+      "debts": "Card Debts"
+    },
+    "separateNotice": "Separate personal ledger (Korek, Zain, Asiacell, SSL, FTTH). Profit and debt are never mixed with the Main Store.",
+    "cashierSubtitle": "Separate personal sales and card credit ledger.",
+    "debtsNotice": "Credit owed specifically for cards. Separate from Main Store debts.",
+    "ownerOnlyNotice": "Card Store profit is 100% yours and is excluded from Main Store partner calculations.",
+    "addCard": "Add Card",
+    "editCard": "Edit Card",
+    "restock": "Restock",
+    "deleteConfirm": "Delete this card?",
+    "customProvider": "Or type custom provider & press Enter",
+    "empty": "No cards yet. Click Add Card to enter your Korek, Zain, Asiacell, SSL, or FTTH cards.",
+    "noSales": "No card sales recorded yet.",
+    "pickCards": "Select Cards",
+    "profitShort": "profit",
+    "netProfit": "Your Profit (100%)",
+    "paymentPartial": "Partial",
+    "paymentDebt": "Credit",
+    "serialPlaceholder": "Serial / PIN note (optional)",
+    "willRecordDebt": "Recorded as Card Store debt",
+    "todaySales": "Today's Card Sales",
+    "todayProfit": "Today's Card Profit",
+    "todayCount": "Card Transactions",
+    "recentSales": "Recent Card Sales",
+    "byProviderTitle": "Profit by Provider",
+    "openDebts": "Open Accounts",
+    "lowStockAlert": "{{count}} card types are low on stock",
+    "maxStockReached": "Maximum available stock reached.",
+    "selectCustomerError": "Select a customer for credit or partial sales.",
+    "partialError": "Enter a deposit greater than 0 and less than the total amount.",
+    "fields": {
+      "provider": "Provider",
+      "name": "Card Name",
+      "costPrice": "Actual Cost Price",
+      "sellPrice": "Selling Price",
+      "unitProfit": "Profit / Card",
+      "stock": "Stock",
+      "reorderLevel": "Low Stock Alert",
+      "totalProfit": "Earned Profit",
+      "quantityToAdd": "Quantity to Add",
+      "notes": "Notes (optional)"
+    },
+    "summary": {
+      "types": "Card Types",
+      "stockUnits": "Cards in Stock",
+      "stockValue": "Stock Cost Value",
+      "outstandingDebt": "Card Debts Owed"
+    },
+    "logs": {
+      "title": "Recent Card Stock Movements",
+      "reason": "Type",
+      "change": "Qty Change",
+      "note": "Note"
+    },
+    "messages": {
+      "created": "Card added.",
+      "updated": "Card updated.",
+      "restocked": "Stock added.",
+      "deleted": "Card deleted."
+    }
+  },
+  "storeSettings": {
+    "navTitle": "Store & Partners",
+    "storeName": "Store Name (on receipts)",
+    "partnersTitle": "Main Store Profit Split (Partners)",
+    "partnersNote": "Applies ONLY to Main Store profit. Card Store profit is always 100% owner.",
+    "addPartner": "Add Partner",
+    "partnerName": "Partner name",
+    "saved": "Store settings saved."
   }
 }

@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { Page, PageProps } from '@inertiajs/core';
-import { Card, Col, message, Row, Space, Select, Tooltip, Button } from 'antd';
+import { Card, Col, message, Row } from 'antd';
+import { useRtl } from '@/contexts/RtlContext';
 import AppLayout from '@/layouts/app-layout';
 import { useTranslation } from 'react-i18next';
-
-import '../i18n';
 
 import BarcodeScanner, { BarcodeScannerRef } from '../components/cashier/BarcodeScanner';
 import CartTable from '../components/cashier/CartTable';
@@ -13,10 +12,8 @@ import CheckoutModal from '../components/cashier/CheckoutModal';
 import ProductLookupModal from '../components/cashier/ProductLookupModal';
 import TransactionSummary from '../components/cashier/TransactionSummary';
 import { addProductToCart, calculateTotal, removeItemFromCart, updateItemQuantity } from '../utils/cashier-utils';
-import { openCashDrawer, printReceipt, printReceiptByTransactionNumber } from '../utils/receipt-printer';
-
+import { printReceiptByTransactionNumber } from '../utils/receipt-printer';
 import { CartItem, ProductType } from '@/types/cashier';
-import { UserOutlined } from '@ant-design/icons';
 
 interface DebtorType {
     id: string;
@@ -30,66 +27,39 @@ interface CashierPageProps extends PageProps {
     debtors: DebtorType[];
 }
 
-interface TransactionResponse {
-    props?: {
-        flash?: {
-            transaction_number?: string;
-        };
-    };
-    data?: {
-        transaction_number?: string;
-    };
-}
-
-interface BreadcrumbItem {
-    title: string;
-    href: string;
-}
-
-interface SaleItemSubmission {
-    id: string;
-    name: string;
-    quantity: number;
-    price: number;
-    subtotal: number;
-}
-
-interface SaleFormData {
-    payment_method: string;
-    payment_type: 'cash' | 'debt'; // Add this field
-    items: SaleItemSubmission[];
-    total_amount: number;
-    amount_paid: number;
-    change: number;
-    debtor_id?: string;
-    [key: string]: any;
-}
-
-interface TransactionError {
-    message?: string;
-    [key: string]: any;
-}
-
 const CashierSystem: React.FC = () => {
     const { t } = useTranslation();
-    const pageProps = usePage<Page<CashierPageProps>>().props;
-    const products = pageProps.products as ProductType[];
-    const debtors = pageProps.debtors as DebtorType[];
+    const { isRtl } = useRtl();
+    const pageProps = usePage<Page<CashierPageProps>>().props as any;
+    const products = (pageProps.products || []) as ProductType[];
+    const debtors = (pageProps.debtors || []) as DebtorType[];
+    const flash = pageProps.flash;
+    const storeInfo = pageProps.storeInfo;
 
-    const { flash } = usePage().props;
+    const [cartItems, setCartItems] = useState<CartItem[]>([]);
+    const [total, setTotal] = useState<number>(0);
+    const [selectedDebtor, setSelectedDebtor] = useState<string | null>(null);
+    const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
+    const [amountPaid, setAmountPaid] = useState<number | null>(null);
+    const [change, setChange] = useState<number>(0);
+    const [processingTransaction, setProcessingTransaction] = useState<boolean>(false);
+    const [productLookupVisible, setProductLookupVisible] = useState<boolean>(false);
+    const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
+    const [paymentType, setPaymentType] = useState<'cash' | 'partial' | 'debt'>('cash');
+
+    const barcodeScannerRef = useRef<BarcodeScannerRef>(null);
 
     useEffect(() => {
-        // Check if flash exists and has success property
-        if (flash && flash.success) {
+        if (flash?.success) {
             message.success(flash.success);
-
-            // If there's a transaction number, you can handle receipt printing here
             if (flash.transaction_number) {
-                printReceiptByTransactionNumber(flash.transaction_number);
-                openCashDrawer();
+                printReceiptByTransactionNumber(flash.transaction_number, {
+                    storeName: storeInfo?.name,
+                    storePhone: storeInfo?.phone,
+                    storeAddress: storeInfo?.address,
+                    isRtl,
+                });
             }
-
-            // Reset the cart and other state after successful transaction
             setCartItems([]);
             setTotal(0);
             setAmountPaid(null);
@@ -97,93 +67,34 @@ const CashierSystem: React.FC = () => {
             setSelectedDebtor(null);
             setPaymentType('cash');
         }
-
-        // Check if flash exists and has error property
-        if (flash && flash.error) {
+        if (flash?.error) {
             message.error(flash.error);
         }
+        if (flash?.created_debtor?.id) {
+            setSelectedDebtor(String(flash.created_debtor.id));
+        }
     }, [flash]);
-
-    const breadcrumbs: BreadcrumbItem[] = [
-        { title: 'Dashboard', href: route('dashboard') },
-        { title: 'Cashiers', href: route('cashier') },
-    ];
-
-    const [cartItems, setCartItems] = useState<CartItem[]>([]);
-    const [total, setTotal] = useState<number>(0);
-    const [selectedDebtor, setSelectedDebtor] = useState<string | null>(null);
-    const [creatingDebt, setCreatingDebt] = useState<boolean>(false);
-
-    const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
-    const [amountPaid, setAmountPaid] = useState<number | null>(null);
-    const [change, setChange] = useState<number>(0);
-    const [processingTransaction, setProcessingTransaction] = useState<boolean>(false);
-
-    const [productLookupVisible, setProductLookupVisible] = useState<boolean>(false);
-    const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
-
-    const [paymentType, setPaymentType] = useState<'cash' | 'debt'>('cash');
-
-    const barcodeScannerRef = useRef<BarcodeScannerRef>(null);
-
-    const { data, setData, post, processing, reset } = useForm<SaleFormData>({
-        payment_method: 'cash',
-        payment_type: 'cash',
-        items: [],
-        total_amount: 0,
-        amount_paid: 0,
-        change: 0,
-        debtor_id: undefined,
-    });
 
     useEffect(() => {
         setTotal(calculateTotal(cartItems));
     }, [cartItems]);
 
     useEffect(() => {
-        if (barcodeScannerRef.current) {
-            barcodeScannerRef.current.focusInput();
-        }
+        barcodeScannerRef.current?.focusInput();
     }, []);
 
-    useEffect(() => {
-        if (processingTransaction) {
-            post(route('sales.store'), {
-                preserveScroll: true,
-                onStart: () => setProcessingTransaction(true),
-                onFinish: () => {
-                    setProcessingTransaction(false);
-                    setCheckoutModalVisible(false);
-                },
-            });
-        }
-    }, [data, processingTransaction]);
-
-    // Cart management functions
     const handleBarcodeScan = (barcode: string) => {
         const product = products.find((p) => p.barcode === barcode);
         if (product) {
             if (product.stock > 0) {
-                handleProductScanned(product);
+                setCartItems((prev) => addProductToCart(product, prev));
+                message.success(t('cashier.product.added', { name: product.name }));
             } else {
-                message.warning(`${product.name} is out of stock (${product.stock} remaining)`);
+                message.warning(`${product.name} (${t('dashboard.products.outOfStock')})`);
             }
         } else {
-            message.error(`Product with barcode ${barcode} not found`);
+            message.error(t('cashier.product.notFound', { barcode }));
         }
-    };
-
-    const handleProductLookup = () => {
-        setProductLookupVisible(true);
-    };
-
-    const handleProductScanned = (product: ProductType) => {
-        setCartItems(addProductToCart(product, cartItems));
-        message.success(`Added: ${product.name}`);
-    };
-
-    const handleProductSelect = (productId: string) => {
-        setSelectedProduct(productId);
     };
 
     const handleAddProductFromLookup = () => {
@@ -191,9 +102,10 @@ const CashierSystem: React.FC = () => {
             const product = products.find((p) => p.id === selectedProduct);
             if (product) {
                 if (product.stock > 0) {
-                    handleProductScanned(product);
+                    setCartItems((prev) => addProductToCart(product, prev));
+                    message.success(t('cashier.product.added', { name: product.name }));
                 } else {
-                    message.warning(`${product.name} is out of stock (${product.stock} remaining)`);
+                    message.warning(`${product.name} (${t('dashboard.products.outOfStock')})`);
                 }
             }
             setProductLookupVisible(false);
@@ -201,22 +113,12 @@ const CashierSystem: React.FC = () => {
         }
     };
 
-    const handleAddAsDebt = () => {
-        if (cartItems.length === 0) {
-            message.warning('Cart is empty');
-            return;
-        }
-
-        if (!selectedDebtor) {
-            message.warning('Please select a debtor first');
-            return;
-        }
-
-        setPaymentType('debt');
-        setCheckoutModalVisible(true);
-    };
-
     const handleUpdateQuantity = (itemId: string, quantity: number) => {
+        const product = products.find((p) => p.id === itemId);
+        if (product && quantity > product.stock) {
+            message.warning(`${product.name}: max ${product.stock}`);
+            return;
+        }
         setCartItems(updateItemQuantity(itemId, quantity, cartItems));
     };
 
@@ -231,72 +133,98 @@ const CashierSystem: React.FC = () => {
 
     const handleCheckout = () => {
         if (cartItems.length === 0) {
-            message.warning('Cart is empty');
+            message.warning(t('cashier.transaction.emptyCartError'));
             return;
         }
-        setCheckoutModalVisible(true);
+        setPaymentType('cash');
         setAmountPaid(total);
         setChange(0);
-        setPaymentType('cash'); // Reset to cash payment by default
+        setCheckoutModalVisible(true);
     };
 
     const handleAmountPaidChange = (value: number | null) => {
-        console.log('Amount changed to:', value);
         setAmountPaid(value);
-        setChange(value && value >= total ? value - total : 0);
+        setChange(paymentType === 'cash' && value && value >= total ? value - total : 0);
     };
 
     const submitTransaction = () => {
+        if (processingTransaction) return;
+
+        if ((paymentType === 'debt' || paymentType === 'partial') && !selectedDebtor) {
+            message.warning(t('cards.selectCustomerError', 'Select a customer for debt or partial sales.'));
+            return;
+        }
+
+        if (paymentType === 'partial' && (!amountPaid || amountPaid <= 0 || amountPaid >= total)) {
+            message.warning(t('cards.partialError', 'Enter a deposit between 0 and the total amount.'));
+            return;
+        }
+
         setProcessingTransaction(true);
 
-        // Prepare the items data
-        const itemsData = cartItems.map(item => ({
-            id: item.id,
+        const itemsData = cartItems.map((item) => ({
+            id: String(item.id),
             name: item.name,
             quantity: item.quantity,
             price: item.price,
-            subtotal: item.quantity * item.price
+            subtotal: item.quantity * item.price,
         }));
 
-        // Set the payment method based on payment type
-        const paymentMethod = paymentType === 'debt' ? 'debt' : 'cash';
-
-        // Set the form data based on payment type
-        setData({
-            payment_method: paymentMethod, // Set payment method based on payment type
-            payment_type: paymentType,
-            items: itemsData,
-            total_amount: total,
-            amount_paid: paymentType === 'cash' ? amountPaid || 0 : 0,
-            change: paymentType === 'cash' ? change : 0,
-            debtor_id: paymentType === 'debt' ? selectedDebtor : undefined,
-        });
-
-        // Submit the form
-        post(route('sales.store'), {
-            onStart: () => setProcessingTransaction(true),
-            onFinish: () => {
-                setProcessingTransaction(false);
-                setCheckoutModalVisible(false);
+        router.post(
+            route('sales.store'),
+            {
+                payment_method: paymentType === 'cash' ? 'cash' : 'debt',
+                payment_type: paymentType,
+                items: itemsData,
+                total_amount: total,
+                amount_paid: paymentType === 'debt' ? 0 : amountPaid || 0,
+                change: paymentType === 'cash' ? change : 0,
+                debtor_id: paymentType === 'cash' ? undefined : selectedDebtor || undefined,
             },
-        });
+            {
+                preserveScroll: true,
+                onFinish: () => {
+                    setProcessingTransaction(false);
+                    setCheckoutModalVisible(false);
+                },
+            }
+        );
     };
+
+    const breadcrumbs = [
+        { title: t('dashboard.title'), href: route('dashboard') },
+        { title: t('cashier.title'), href: route('cashier') },
+    ];
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={t('cashier.title')} />
-            <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
+            <div className="flex h-full flex-1 flex-col gap-4 p-4">
                 <Row gutter={[16, 16]}>
                     <Col xs={24} lg={16}>
                         <Card title={t('cashier.currentTransaction')} className="h-full">
-                            <BarcodeScanner ref={barcodeScannerRef} onBarcodeScan={handleBarcodeScan} onProductLookup={handleProductLookup} />
-                            <CartTable cartItems={cartItems} onUpdateQuantity={handleUpdateQuantity} onRemoveItem={handleRemoveItem} total={total} />
+                            <BarcodeScanner
+                                ref={barcodeScannerRef}
+                                onBarcodeScan={handleBarcodeScan}
+                                onProductLookup={() => setProductLookupVisible(true)}
+                            />
+                            <CartTable
+                                cartItems={cartItems}
+                                onUpdateQuantity={handleUpdateQuantity}
+                                onRemoveItem={handleRemoveItem}
+                                total={total}
+                            />
                         </Card>
                     </Col>
 
                     <Col xs={24} lg={8}>
-                        <Card title={t('cashier.transactionSummary')} bordered={false} className="h-full">
-                            <TransactionSummary cartItems={cartItems} total={total} onCheckout={handleCheckout} onClearCart={handleClearCart} />
+                        <Card title={t('cashier.transactionSummary')} className="h-full">
+                            <TransactionSummary
+                                cartItems={cartItems}
+                                total={total}
+                                onCheckout={handleCheckout}
+                                onClearCart={handleClearCart}
+                            />
                         </Card>
                     </Col>
                 </Row>
@@ -310,18 +238,30 @@ const CashierSystem: React.FC = () => {
                 paymentType={paymentType}
                 selectedDebtor={selectedDebtor}
                 onAmountPaidChange={handleAmountPaidChange}
-                onPaymentTypeChange={setPaymentType}
+                onPaymentTypeChange={(nextType) => {
+                    setPaymentType(nextType);
+                    if (nextType === 'cash') {
+                        setAmountPaid(total);
+                        setChange(0);
+                    } else if (nextType === 'debt') {
+                        setAmountPaid(0);
+                        setChange(0);
+                    } else {
+                        setAmountPaid(null);
+                        setChange(0);
+                    }
+                }}
                 onDebtorChange={setSelectedDebtor}
                 onComplete={submitTransaction}
                 onCancel={() => setCheckoutModalVisible(false)}
-                loading={processingTransaction || processing}
+                loading={processingTransaction}
             />
 
             <ProductLookupModal
                 visible={productLookupVisible}
                 products={products}
                 selectedProduct={selectedProduct}
-                onProductSelect={handleProductSelect}
+                onProductSelect={setSelectedProduct}
                 onOk={handleAddProductFromLookup}
                 onCancel={() => {
                     setProductLookupVisible(false);

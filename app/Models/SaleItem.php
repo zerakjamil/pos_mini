@@ -16,7 +16,15 @@ class SaleItem extends Model
         'product_name',
         'quantity',
         'unit_price',
+        'unit_cost',
         'subtotal',
+    ];
+
+    protected $casts = [
+        'quantity' => 'integer',
+        'unit_price' => 'float',
+        'unit_cost' => 'float',
+        'subtotal' => 'float',
     ];
 
     /**

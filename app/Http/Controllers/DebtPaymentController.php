@@ -30,31 +30,30 @@ class DebtPaymentController extends Controller
     public function store(Request $request, Debt $debt)
     {
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:0',
+            'amount' => 'required|numeric|gt:0',
             'payment_date' => 'required|date',
             'payment_method' => 'nullable|string|max:255',
             'reference_number' => 'nullable|string|max:255',
             'notes' => 'nullable|string',
         ]);
 
+        if ((float) $validated['amount'] > (float) $debt->balance) {
+            return back()->withErrors([
+                'amount' => 'Payment amount cannot exceed remaining balance (' . number_format((float) $debt->balance, 0) . ').',
+            ]);
+        }
+
         $validated['debt_id'] = $debt->id;
 
         DB::transaction(function () use ($debt, $validated) {
-            // Record the payment
             DebtPayment::create($validated);
 
-            // Update the debt balance
-            $debt->balance -= $validated['amount'];
-            if ($debt->balance < 0) {
-                $debt->balance = 0;
-            }
+            $debt->balance = max(0, (float) $debt->balance - (float) $validated['amount']);
             $debt->save();
-
-            // Update the debt status
             $debt->updateStatus();
         });
 
-        return redirect()->route('debts.payments.index', $debt->id)
+        return redirect()->route('debts.show', $debt->id)
             ->with('success', 'Payment recorded successfully');
     }
 

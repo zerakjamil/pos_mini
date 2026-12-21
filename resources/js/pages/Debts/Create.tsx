@@ -1,150 +1,138 @@
-import { useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import AppLayout from '@/layouts/app-layout';
-import {
-  Card,
-  Form,
-  Input,
-  DatePicker,
-  Button,
-  Select,
-  InputNumber,
-  Typography,
-  message
-} from 'antd';
+import { Button, Card, DatePicker, Form, Input, InputNumber, Radio, Select, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 
 const { Title } = Typography;
 const { TextArea } = Input;
-const { Option } = Select;
 
-interface DebtForm {
-  debtor_id: number | null;
-  amount: number | null;
-  description: string;
-  due_date: string;
+interface Debtor {
+    id: number;
+    name: string;
 }
 
-export default function Create({ debtors, auth }) {
-  const { t } = useTranslation();
+interface Props {
+    debtors: Debtor[];
+    defaultStoreType?: 'main' | 'cards';
+    defaultDebtorId?: number | null;
+}
 
-  const breadcrumbs = [
-    { title: t('common.dashboard'), href: route('dashboard') },
-    { title: t('debts.title'), href: route('debts.index') },
-    { title: t('common.create'), href: route('debts.create') }
-  ];
+export default function Create({ debtors, defaultStoreType = 'main', defaultDebtorId = null }: Props) {
+    const { t } = useTranslation();
 
-  const { data, setData, post, processing, errors } = useForm<DebtForm>({
-    debtor_id: null,
-    amount: null,
-    description: '',
-    due_date: '',
-  });
+    const breadcrumbs = [
+        { title: t('common.dashboard'), href: route('dashboard') },
+        { title: t('debts.title'), href: route('debts.index') },
+        { title: t('common.create'), href: route('debts.create') },
+    ];
 
-  const handleSubmit = () => {
-    post(route('debts.store'), {
-      onSuccess: () => {
-        message.success(t('debts.createSuccess'));
-      }
+    const { data, setData, post, processing, errors } = useForm({
+        debtor_id: defaultDebtorId,
+        store_type: defaultStoreType,
+        amount: null as number | null,
+        description: '',
+        due_date: dayjs().add(30, 'day').format('YYYY-MM-DD'),
     });
-  };
 
-  return (
-    <AppLayout breadcrumbs={breadcrumbs}>
-      <Head title={t('debts.createTitle')} />
+    const handleSubmit = () => {
+        post(route('debts.store'), {
+            onSuccess: () => message.success(t('debts.createSuccess')),
+        });
+    };
 
-      <div className="container" style={{ padding: '24px' }}>
-        <div style={{ marginBottom: '20px' }}>
-          <Title level={2}>{t('debts.createNewDebt')}</Title>
-        </div>
+    return (
+        <AppLayout breadcrumbs={breadcrumbs}>
+            <Head title={t('debts.createTitle')} />
 
-        <Card>
-          <Form
-            layout="vertical"
-            onFinish={handleSubmit}
-            initialValues={{
-              debtor_id: data.debtor_id,
-              amount: data.amount,
-              description: data.description,
-              due_date: data.due_date ? dayjs(data.due_date) : null,
-            }}
-          >
-            <Form.Item
-              label={t('debts.debtor')}
-              required
-              validateStatus={errors.debtor_id ? 'error' : ''}
-              help={errors.debtor_id}
-            >
-              <Select
-                placeholder={t('debts.selectDebtor')}
-                value={data.debtor_id}
-                onChange={(value) => setData('debtor_id', value)}
-                showSearch
-                optionFilterProp="children"
-              >
-                {debtors.map(debtor => (
-                  <Option key={debtor.id} value={debtor.id}>{debtor.name}</Option>
-                ))}
-              </Select>
-            </Form.Item>
+            <div className="p-4">
+                <Card style={{ maxWidth: 680, margin: '0 auto' }}>
+                    <Title level={3} style={{ marginTop: 0 }}>{t('debts.createNewDebt')}</Title>
 
-            <Form.Item
-              label={t('debts.amount')}
-              required
-              validateStatus={errors.amount ? 'error' : ''}
-              help={errors.amount}
-            >
-                <InputNumber
-                    style={{ width: '100%' }}
-                    value={data.amount}
-                    onChange={(value) => setData('amount', value as number)}
-                    placeholder={t('debts.enterAmount')}
-                    min={0}
-                    addonBefore={t('common.currency')}
-                    formatter={(value) => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                    parser={(value) => value!.replace(/IQD\s?|(,*)/g, '')}
-                />
-            </Form.Item>
+                    <Form layout="vertical" onFinish={handleSubmit}>
+                        <Form.Item label={t('ledgers.label', 'Store Ledger')} required>
+                            <Radio.Group
+                                value={data.store_type}
+                                onChange={(e) => setData('store_type', e.target.value)}
+                                buttonStyle="solid"
+                            >
+                                <Radio.Button value="main">{t('ledgers.main', 'Main Store (Partners)')}</Radio.Button>
+                                <Radio.Button value="cards">{t('ledgers.cards', 'Card Store (Owner)')}</Radio.Button>
+                            </Radio.Group>
+                        </Form.Item>
 
-            <Form.Item
-              label={t('debts.description')}
-              required
-              validateStatus={errors.description ? 'error' : ''}
-              help={errors.description}
-            >
-              <TextArea
-                rows={3}
-                value={data.description}
-                onChange={(e) => setData('description', e.target.value)}
-                placeholder={t('debts.enterDescription')}
-              />
-            </Form.Item>
+                        <Form.Item
+                            label={t('debts.debtor')}
+                            required
+                            validateStatus={errors.debtor_id ? 'error' : ''}
+                            help={errors.debtor_id}
+                        >
+                            <Select
+                                placeholder={t('debts.selectDebtor')}
+                                value={data.debtor_id}
+                                onChange={(value) => setData('debtor_id', value)}
+                                showSearch
+                                filterOption={(input, option) =>
+                                    String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                                }
+                                options={debtors.map((d) => ({ value: d.id, label: d.name }))}
+                            />
+                        </Form.Item>
 
-            <Form.Item
-              label={t('debts.dueDate')}
-              required
-              validateStatus={errors.due_date ? 'error' : ''}
-              help={errors.due_date}
-            >
-              <DatePicker
-                style={{ width: '100%' }}
-                value={data.due_date ? dayjs(data.due_date) : null}
-                onChange={(date) => setData('due_date', date ? date.format('YYYY-MM-DD') : '')}
-              />
-            </Form.Item>
+                        <Form.Item
+                            label={t('debts.amount')}
+                            required
+                            validateStatus={errors.amount ? 'error' : ''}
+                            help={errors.amount}
+                        >
+                            <InputNumber
+                                style={{ width: '100%' }}
+                                value={data.amount}
+                                onChange={(value) => setData('amount', value === null ? null : Number(value))}
+                                placeholder={t('debts.enterAmount')}
+                                min={0}
+                                addonAfter={t('common.currency')}
+                            />
+                        </Form.Item>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Link href={route('debts.index')}>
-                <Button>{t('common.cancel')}</Button>
-              </Link>
-              <Button type="primary" htmlType="submit" loading={processing}>
-                {t('debts.createDebt')}
-              </Button>
+                        <Form.Item
+                            label={t('debts.description')}
+                            required
+                            validateStatus={errors.description ? 'error' : ''}
+                            help={errors.description}
+                        >
+                            <TextArea
+                                rows={3}
+                                value={data.description}
+                                onChange={(e) => setData('description', e.target.value)}
+                                placeholder={t('debts.enterDescription')}
+                            />
+                        </Form.Item>
+
+                        <Form.Item
+                            label={t('debts.dueDate')}
+                            required
+                            validateStatus={errors.due_date ? 'error' : ''}
+                            help={errors.due_date}
+                        >
+                            <DatePicker
+                                style={{ width: '100%' }}
+                                value={data.due_date ? dayjs(data.due_date) : null}
+                                onChange={(date) => setData('due_date', date ? date.format('YYYY-MM-DD') : '')}
+                            />
+                        </Form.Item>
+
+                        <div className="flex justify-between">
+                            <Link href={data.store_type === 'cards' ? route('cards.debts') : route('debts.index')}>
+                                <Button>{t('common.cancel')}</Button>
+                            </Link>
+                            <Button type="primary" htmlType="submit" loading={processing}>
+                                {t('debts.createDebt')}
+                            </Button>
+                        </div>
+                    </Form>
+                </Card>
             </div>
-          </Form>
-        </Card>
-      </div>
-    </AppLayout>
-  );
+        </AppLayout>
+    );
 }

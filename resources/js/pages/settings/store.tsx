@@ -1,0 +1,160 @@
+import AppLayout from '@/layouts/app-layout';
+import SettingsLayout from '@/layouts/settings/layout';
+import { Head, useForm } from '@inertiajs/react';
+import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Row, Space, Typography, message } from 'antd';
+import { Plus, Trash2 } from 'lucide-react';
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+
+const { Text } = Typography;
+
+interface Partner {
+    name: string;
+    percent: number;
+}
+
+interface Props {
+    storeName: string;
+    storePhone: string;
+    storeAddress: string;
+    partners: Partner[];
+}
+
+export default function StoreSettings({ storeName, storePhone, storeAddress, partners }: Props) {
+    const { t } = useTranslation();
+
+    const form = useForm<{
+        store_name: string;
+        store_phone: string;
+        store_address: string;
+        partners: Partner[];
+    }>({
+        store_name: storeName || 'POS Mini',
+        store_phone: storePhone || '',
+        store_address: storeAddress || '',
+        partners: partners.length > 0 ? partners : [{ name: 'Owner', percent: 100 }],
+    });
+
+    const totalPercent = form.data.partners.reduce((sum, p) => sum + Number(p.percent || 0), 0);
+
+    const addPartner = () => {
+        form.setData('partners', [...form.data.partners, { name: '', percent: 0 }]);
+    };
+
+    const removePartner = (index: number) => {
+        if (form.data.partners.length <= 1) return;
+        form.setData(
+            'partners',
+            form.data.partners.filter((_, i) => i !== index)
+        );
+    };
+
+    const updatePartner = (index: number, patch: Partial<Partner>) => {
+        form.setData(
+            'partners',
+            form.data.partners.map((p, i) => (i === index ? { ...p, ...patch } : p))
+        );
+    };
+
+    const handleSubmit = () => {
+        form.put(route('settings.store.update'), {
+            preserveScroll: true,
+            onSuccess: () => message.success(t('storeSettings.saved', 'Store settings saved.')),
+        });
+    };
+
+    return (
+        <AppLayout
+            breadcrumbs={[
+                { title: t('dashboard.title'), href: route('dashboard') },
+                { title: t('storeSettings.navTitle', 'Store & Partners'), href: route('settings.store') },
+            ]}
+        >
+            <Head title={t('storeSettings.navTitle', 'Store & Partners')} />
+            <SettingsLayout>
+                <Card title={t('storeSettings.navTitle', 'Store Info & Main Store Partners')}>
+                    <Form layout="vertical" onFinish={handleSubmit}>
+                        <Form.Item label={t('storeSettings.storeName', 'Store Name (on receipts)')} required validateStatus={form.errors.store_name ? 'error' : ''} help={form.errors.store_name}>
+                            <Input value={form.data.store_name} onChange={(e) => form.setData('store_name', e.target.value)} />
+                        </Form.Item>
+                        <Row gutter={12}>
+                            <Col span={12}>
+                                <Form.Item label={t('debtors.phone')}>
+                                    <Input value={form.data.store_phone} onChange={(e) => form.setData('store_phone', e.target.value)} />
+                                </Form.Item>
+                            </Col>
+                            <Col span={12}>
+                                <Form.Item label={t('debtors.address')}>
+                                    <Input value={form.data.store_address} onChange={(e) => form.setData('store_address', e.target.value)} />
+                                </Form.Item>
+                            </Col>
+                        </Row>
+
+                        <Divider />
+
+                        <div className="mb-2 flex items-center justify-between">
+                            <div>
+                                <div className="font-semibold">{t('storeSettings.partnersTitle', 'Main Store Profit Split (Partners)')}</div>
+                                <Text type="secondary" className="text-xs">
+                                    {t(
+                                        'storeSettings.partnersNote',
+                                        'Applies ONLY to Main Store profit. Card Store profit is always 100% owner.'
+                                    )}
+                                </Text>
+                            </div>
+                            <Button size="small" icon={<Plus size={14} />} onClick={addPartner}>
+                                {t('storeSettings.addPartner', 'Add Partner')}
+                            </Button>
+                        </div>
+
+                        {form.errors.partners && <Alert type="error" message={form.errors.partners} className="mb-3" />}
+
+                        <div className="space-y-2">
+                            {form.data.partners.map((partner, idx) => (
+                                <Space key={idx} style={{ display: 'flex' }} align="baseline">
+                                    <Input
+                                        placeholder={t('storeSettings.partnerName', 'Partner name')}
+                                        value={partner.name}
+                                        onChange={(e) => updatePartner(idx, { name: e.target.value })}
+                                        style={{ width: 240 }}
+                                    />
+                                    <InputNumber
+                                        min={0}
+                                        max={100}
+                                        value={partner.percent}
+                                        onChange={(v) => updatePartner(idx, { percent: Number(v || 0) })}
+                                        addonAfter="%"
+                                        style={{ width: 120 }}
+                                    />
+                                    <Button
+                                        danger
+                                        size="small"
+                                        disabled={form.data.partners.length <= 1}
+                                        icon={<Trash2 size={14} />}
+                                        onClick={() => removePartner(idx)}
+                                    />
+                                </Space>
+                            ))}
+                        </div>
+
+                        <div className="mt-3 text-sm">
+                            {t('common.total')}:{' '}
+                            <strong className={Math.abs(totalPercent - 100) < 0.01 ? 'text-emerald-700' : 'text-red-600'}>
+                                {totalPercent}%
+                            </strong>
+                        </div>
+
+                        <Button
+                            type="primary"
+                            htmlType="submit"
+                            loading={form.processing}
+                            className="mt-4"
+                        >
+                            {t('common.save', 'Save')}
+                        </Button>
+                    </Form>
+                </Card>
+            </SettingsLayout>
+        </AppLayout>
+    );
+}

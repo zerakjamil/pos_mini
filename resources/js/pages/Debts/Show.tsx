@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/layouts/app-layout';
 import {
   Card,
@@ -35,8 +35,9 @@ export default function Show({ debt }) {
   };
 
   const handleDeletePayment = (paymentId) => {
-    // Submit delete request for the payment
-    window.location.href = route('payments.destroy', paymentId);
+    router.delete(route('payments.destroy', paymentId), {
+      preserveScroll: true,
+    });
   };
 
   const columns = [
@@ -115,7 +116,12 @@ export default function Show({ debt }) {
               </Link>
             </Descriptions.Item>
             <Descriptions.Item label={t('debts.status.title')}>
-              <Tag color={getStatusColor(debt.status)}>{t(`debts.status.${debt.status}`)}</Tag>
+              <Space>
+                <Tag color={debt.store_type === 'cards' ? 'green' : 'blue'}>
+                  {debt.store_type === 'cards' ? t('ledgers.cards', 'Card Store') : t('ledgers.main', 'Main Store')}
+                </Tag>
+                <Tag color={getStatusColor(debt.status)}>{t(`debts.status.${debt.status}`)}</Tag>
+              </Space>
             </Descriptions.Item>
             <Descriptions.Item label={t('debts.description')}>{debt.description}</Descriptions.Item>
             <Descriptions.Item label={t('debts.dueDate')}>{new Date(debt.due_date).toLocaleDateString()}</Descriptions.Item>

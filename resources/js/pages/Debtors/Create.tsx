@@ -44,7 +44,7 @@ export default function Create({ auth }) {
   };
 
   const formatPhoneNumber = (value: string) => {
-    // ... (keep the existing formatPhoneNumber function)
+    return value.replace(/[^0-9+\s-]/g, '').slice(0, 20);
   };
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {

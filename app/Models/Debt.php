@@ -13,6 +13,9 @@ class Debt extends Model
 
     protected $fillable = [
         'debtor_id',
+        'store_type',
+        'sale_id',
+        'card_sale_id',
         'amount',
         'balance',
         'description',
@@ -36,19 +39,35 @@ class Debt extends Model
         return $this->belongsTo(Sale::class);
     }
 
+    public function cardSale(): BelongsTo
+    {
+        return $this->belongsTo(CardSale::class);
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(DebtPayment::class);
+    }
+
+    public function scopeMainStore($query)
+    {
+        return $query->where('store_type', 'main');
+    }
+
+    public function scopeCardStore($query)
+    {
+        return $query->where('store_type', 'cards');
     }
 
     // Helper method to update status based on balance
     public function updateStatus(): void
     {
         if ($this->balance <= 0) {
+            $this->balance = 0;
             $this->status = 'paid';
         } elseif ($this->balance < $this->amount) {
             $this->status = 'partial';
-        } elseif ($this->due_date < now()) {
+        } elseif ($this->due_date && $this->due_date->isPast()) {
             $this->status = 'overdue';
         } else {
             $this->status = 'pending';

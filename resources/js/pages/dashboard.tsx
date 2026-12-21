@@ -1,41 +1,42 @@
 import AppLayout from '@/layouts/app-layout';
-import { Head, usePage, Link } from '@inertiajs/react';
-import { Card, Statistic, Button, Table, Tag, Alert, Row, Col } from 'antd';
-import { ShoppingCartOutlined, DollarOutlined, UserOutlined, BarChartOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
-import { Package, AlertTriangle } from 'lucide-react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { Alert, Button, Card, Col, Row, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { CreditCard, Package, PieChart, ShoppingCart, Smartphone, Users } from 'lucide-react';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
-interface BreadcrumbItem {
-    title: string;
-    href: string;
-}
+const { Title, Text } = Typography;
 
 export default function Dashboard() {
     const { t } = useTranslation();
-    const { auth, stats, lowStockProducts, expiringProducts, recentSales } = usePage().props as any;
+    const { auth, stats, lowStockProducts, expiringProducts, recentSales, recentCardSales } = usePage().props as any;
     const user = auth.user;
     const isSupervisor = user?.role === 'supervisor';
+    const currency = t('common.currency');
 
-    const breadcrumbs: BreadcrumbItem[] = [
-        { title: t('dashboard.title'), href: route('dashboard') },
-    ];
+    const breadcrumbs = [{ title: t('dashboard.title'), href: route('dashboard') }];
 
-    // Columns for recent sales table
+    const formatIqd = (amount: number | string) => {
+        const n = Number(amount || 0);
+        return `${isNaN(n) ? '0' : n.toLocaleString('en-US')} ${currency}`;
+    };
+
     const salesColumns = [
-        {
-            title: t('dashboard.sales.transactionNumber'),
-            dataIndex: 'transaction_number',
-            key: 'transaction_number',
-        },
+        { title: t('dashboard.sales.transactionNumber'), dataIndex: 'transaction_number', key: 'transaction_number' },
         {
             title: t('dashboard.sales.amount'),
             dataIndex: 'total_amount',
             key: 'total_amount',
-            render: (amount: number | string) => {
-                const numAmount = typeof amount === 'string' ? parseFloat(amount) : amount;
-                return isNaN(numAmount) ? `${t('common.currency')} 0` : `${t('common.currency')} ${numAmount.toLocaleString()}`;
-            },
+            align: 'right' as const,
+            render: (amount: number | string) => <span className="tabular-nums">{formatIqd(amount)}</span>,
+        },
+        {
+            title: t('debts.columns.status'),
+            dataIndex: 'payment_status',
+            key: 'payment_status',
+            render: (status: string) => (
+                <Tag color={status === 'paid' ? 'green' : status === 'partial' ? 'orange' : 'red'}>{status || 'paid'}</Tag>
+            ),
         },
         {
             title: t('dashboard.sales.date'),
@@ -46,6 +47,7 @@ export default function Dashboard() {
         {
             title: t('common.action'),
             key: 'action',
+            align: 'right' as const,
             render: (_: any, record: any) => (
                 <Link href={route('sales.show', record.id)}>
                     <Button type="link" size="small">{t('common.view')}</Button>
@@ -54,66 +56,28 @@ export default function Dashboard() {
         },
     ];
 
-    if (isSupervisor) {
-        salesColumns.splice(2, 0, {
-            title: t('dashboard.sales.cashier'),
-            dataIndex: 'cashier_name',
-            key: 'cashier_name',
-        });
-    }
-
-    const lowStockColumns = [
+    const cardSalesColumns = [
+        { title: t('dashboard.sales.transactionNumber'), dataIndex: 'transaction_number', key: 'tx' },
         {
-            title: t('dashboard.products.product'),
-            dataIndex: 'name',
-            key: 'name',
+            title: t('dashboard.sales.amount'),
+            dataIndex: 'total_amount',
+            key: 'amount',
+            align: 'right' as const,
+            render: (v: number) => <span className="tabular-nums">{formatIqd(v)}</span>,
         },
         {
-            title: t('dashboard.products.currentStock'),
-            dataIndex: 'stock',
-            key: 'stock',
+            title: t('reports.summary.grossProfit'),
+            dataIndex: 'total_profit',
+            key: 'profit',
+            align: 'right' as const,
+            render: (v: number) => <span className="tabular-nums font-medium text-emerald-700">{formatIqd(v)}</span>,
         },
         {
-            title: t('dashboard.products.reorderLevel'),
-            dataIndex: 'reorder_level',
-            key: 'reorder_level',
-        },
-        {
-            title: t('dashboard.products.status'),
+            title: t('debts.columns.status'),
+            dataIndex: 'payment_status',
             key: 'status',
-            render: (_: any, record: any) => (
-                <Tag color={record.stock === 0 ? 'red' : 'orange'}>
-                    {record.stock === 0 ? t('dashboard.products.outOfStock') : t('dashboard.products.lowStock')}
-                </Tag>
-            ),
-        },
-    ];
-
-    // Columns for expiring products
-    const expiringColumns = [
-        {
-            title: t('dashboard.products.product'),
-            dataIndex: 'name',
-            key: 'name',
-        },
-        {
-            title: t('dashboard.products.expirationDate'),
-            dataIndex: 'expiration_date',
-            key: 'expiration_date',
-            render: (date: string) => new Date(date).toLocaleDateString(),
-        },
-        {
-            title: t('dashboard.products.daysLeft'),
-            dataIndex: 'days_until_expiration',
-            key: 'days_until_expiration',
-        },
-        {
-            title: t('dashboard.products.status'),
-            key: 'status',
-            render: (_: any, record: any) => (
-                <Tag color={record.expired ? 'red' : 'orange'}>
-                    {record.expired ? t('dashboard.products.expired') : t('dashboard.products.expiringSoon')}
-                </Tag>
+            render: (status: string) => (
+                <Tag color={status === 'paid' ? 'green' : status === 'partial' ? 'orange' : 'red'}>{status}</Tag>
             ),
         },
     ];
@@ -121,98 +85,154 @@ export default function Dashboard() {
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={t('dashboard.title')} />
-            <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
-                <h1 className="text-2xl font-bold">{t('dashboard.welcome', { name: user.name })}</h1>
-                <p className="text-gray-600 mb-4">
-                    {t('dashboard.loggedInAs', { role: t(`roles.${user.role}`) })}
-                </p>
+            <div className="flex h-full flex-1 flex-col gap-5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <Title level={3} style={{ marginBottom: 2 }}>
+                            {t('dashboard.welcome', { name: user.name })}
+                        </Title>
+                        <Text type="secondary">
+                            {t('dashboard.loggedInAs', { role: t(`roles.${user.role}`) })}
+                        </Text>
+                    </div>
+                    <Space wrap>
+                        <Link href={route('cashier')}>
+                            <Button type="primary" icon={<ShoppingCart size={16} />}>
+                                {t('dashboard.quickActions.newSale')}
+                            </Button>
+                        </Link>
+                        <Link href={route('cards.cashier')}>
+                            <Button icon={<Smartphone size={16} />} style={{ borderColor: '#047857', color: '#047857' }}>
+                                {t('cards.nav.cashier', 'Card Cashier')}
+                            </Button>
+                        </Link>
+                        <Link href={route('debtors.index')}>
+                            <Button icon={<Users size={16} />}>{t('sidebar.debtors')}</Button>
+                        </Link>
+                        {isSupervisor && (
+                            <Link href={route('reports.index')}>
+                                <Button icon={<PieChart size={16} />}>{t('sidebar.reports')}</Button>
+                            </Link>
+                        )}
+                    </Space>
+                </div>
 
-                {/* Quick Stats Section */}
-                <Row gutter={16} className="mb-4">
-                    <Col xs={24} sm={12} md={6}>
-                        <Card>
-                            <Statistic
-                                title={t('dashboard.stats.todaySales')}
-                                value={stats?.todaySales || 0}
-                                precision={0}
-                                prefix={<DollarOutlined />}
-                                suffix={t('common.currency')}
-                            />
-                        </Card>
-                    </Col>
-
-                    <Col xs={24} sm={12} md={6}>
-                        <Card>
-                            <Statistic
-                                title={t('dashboard.stats.products')}
-                                value={stats?.productsCount || 0}
-                                prefix={<ShoppingCartOutlined />}
-                            />
-                        </Card>
-                    </Col>
-
-                    <Col xs={24} sm={12} md={6}>
-                        <Card>
-                            <Statistic
-                                title={t('dashboard.stats.transactions')}
-                                value={stats?.transactionsCount || 0}
-                                prefix={<BarChartOutlined />}
-                            />
-                        </Card>
-                    </Col>
-
-                    {isSupervisor && (
-                        <Col xs={24} sm={12} md={6}>
-                            <Card>
+                {/* Main Store Section (Partners Ledger) */}
+                <div>
+                    <div className="mb-2 flex items-center gap-2">
+                        <Tag color="blue" style={{ margin: 0 }}>{t('ledgers.main', 'Main Store')}</Tag>
+                        <Text type="secondary" className="text-xs">
+                            {t('ledgers.mainDesc', 'Partnership store revenue, profit & debts')}
+                        </Text>
+                    </div>
+                    <Row gutter={[16, 16]}>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
                                 <Statistic
-                                    title={t('dashboard.stats.users')}
-                                    value={stats?.usersCount || 0}
-                                    prefix={<UserOutlined />}
+                                    title={t('dashboard.stats.todaySales')}
+                                    value={stats?.todaySales || 0}
+                                    precision={0}
+                                    suffix={currency}
                                 />
                             </Card>
-                        </Col>
-                    )}
-                </Row>
-
-                {/* Quick Actions */}
-                <Card title={t('dashboard.quickActions.title')} className="mb-4">
-                    <Row gutter={16}>
-                        <Col xs={24} sm={8}>
-                            <Link href={route('cashier')}>
-                                <Button type="primary" icon={<ShoppingCartOutlined />} size="large" block>
-                                    {t('dashboard.quickActions.newSale')}
-                                </Button>
-                            </Link>
-                        </Col>
-                        <Col xs={24} sm={8}>
-                            <Link href={route('product.index')}>
-                                <Button icon={<Package className="w-4 h-4" />} size="large" block>
-                                    {t('dashboard.quickActions.viewProducts')}
-                                </Button>
-                            </Link>
                         </Col>
                         {isSupervisor && (
-                            <Col xs={24} sm={8}>
-                                <Link href={route('product.create')}>
-                                    <Button icon={<Package className="w-4 h-4" />} size="large" block>
-                                        {t('dashboard.quickActions.addProduct')}
-                                    </Button>
-                                </Link>
+                            <Col xs={12} md={6}>
+                                <Card size="small">
+                                    <Statistic
+                                        title={t('dashboard.stats.todayMainProfit', "Today's Store Profit")}
+                                        value={stats?.todayMainProfit || 0}
+                                        precision={0}
+                                        suffix={currency}
+                                        valueStyle={{ color: '#1d4ed8' }}
+                                    />
+                                </Card>
                             </Col>
                         )}
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('dashboard.stats.mainDebtBalance', 'Main Store Debts')}
+                                    value={stats?.mainDebtBalance || 0}
+                                    precision={0}
+                                    suffix={currency}
+                                    valueStyle={{ color: (stats?.mainDebtBalance || 0) > 0 ? '#b91c1c' : undefined }}
+                                />
+                            </Card>
+                        </Col>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('dashboard.stats.products')}
+                                    value={stats?.productsCount || 0}
+                                    prefix={<Package size={16} />}
+                                />
+                            </Card>
+                        </Col>
                     </Row>
-                </Card>
+                </div>
 
-                {/* Alerts Section */}
-                {(lowStockProducts?.length > 0 || expiringProducts?.length > 0) && (
-                    <Card title={t('dashboard.alerts.title')} className="mb-4">
+                {/* Card Store Section (100% Owner Pocket Money) */}
+                <div>
+                    <div className="mb-2 flex items-center gap-2">
+                        <Tag color="green" style={{ margin: 0 }}>{t('ledgers.cards', 'Card Store')}</Tag>
+                        <Text type="secondary" className="text-xs">
+                            {t('ledgers.cardsDesc', 'Personal cards business (Korek, Zain, Asiacell, SSL, FTTH) — separate profit & debts')}
+                        </Text>
+                    </div>
+                    <Row gutter={[16, 16]}>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.todaySales', "Today's Card Sales")}
+                                    value={stats?.todayCardSales || 0}
+                                    precision={0}
+                                    suffix={currency}
+                                />
+                            </Card>
+                        </Col>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.todayProfit', "Today's Card Profit")}
+                                    value={stats?.todayCardProfit || 0}
+                                    precision={0}
+                                    suffix={currency}
+                                    valueStyle={{ color: '#047857' }}
+                                />
+                            </Card>
+                        </Col>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.summary.outstandingDebt', 'Card Debts Owed')}
+                                    value={stats?.cardDebtBalance || 0}
+                                    precision={0}
+                                    suffix={currency}
+                                    valueStyle={{ color: (stats?.cardDebtBalance || 0) > 0 ? '#b91c1c' : '#047857' }}
+                                />
+                            </Card>
+                        </Col>
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.summary.types', 'Card Types')}
+                                    value={stats?.cardTypesCount || 0}
+                                    prefix={<CreditCard size={16} />}
+                                />
+                            </Card>
+                        </Col>
+                    </Row>
+                </div>
+
+                {/* Alerts */}
+                {(lowStockProducts?.length > 0 || expiringProducts?.length > 0 || (stats?.lowStockCardsCount || 0) > 0) && (
+                    <div className="space-y-2">
                         {lowStockProducts?.length > 0 && (
                             <Alert
-                                message={t('dashboard.alerts.lowStockMessage', { count: lowStockProducts.length })}
                                 type="warning"
                                 showIcon
-                                icon={<AlertTriangle className="w-4 h-4" />}
-                                className="mb-4"
+                                message={t('dashboard.alerts.lowStockMessage', { count: lowStockProducts.length })}
                                 action={
                                     <Link href={route('product.index')}>
                                         <Button size="small">{t('dashboard.alerts.viewAll')}</Button>
@@ -220,13 +240,26 @@ export default function Dashboard() {
                                 }
                             />
                         )}
-
+                        {(stats?.lowStockCardsCount || 0) > 0 && (
+                            <Alert
+                                type="warning"
+                                showIcon
+                                message={t('cards.lowStockAlert', {
+                                    count: stats.lowStockCardsCount,
+                                    defaultValue: `${stats.lowStockCardsCount} card types are low on stock`,
+                                })}
+                                action={
+                                    <Link href={route('cards.index')}>
+                                        <Button size="small">{t('dashboard.alerts.viewAll')}</Button>
+                                    </Link>
+                                }
+                            />
+                        )}
                         {expiringProducts?.length > 0 && (
                             <Alert
-                                message={t('dashboard.alerts.expiringMessage', { count: expiringProducts.length })}
                                 type="error"
                                 showIcon
-                                icon={<ExclamationCircleOutlined />}
+                                message={t('dashboard.alerts.expiringMessage', { count: expiringProducts.length })}
                                 action={
                                     <Link href={route('product.index')}>
                                         <Button size="small">{t('dashboard.alerts.viewAll')}</Button>
@@ -234,52 +267,51 @@ export default function Dashboard() {
                                 }
                             />
                         )}
-                    </Card>
-                )}
-
-                {/* Recent Sales Section */}
-                <Card title={t('dashboard.recentSales.title')} className="mb-4">
-                    <Table
-                        columns={salesColumns}
-                        dataSource={recentSales || []}
-                        rowKey="id"
-                        pagination={false}
-                        size="small"
-                    />
-                    <div className="mt-4 text-right">
-                        <Link href={route('sales.index')}>
-                            <Button type="link">{t('dashboard.recentSales.viewAll')}</Button>
-                        </Link>
                     </div>
-                </Card>
-
-                {/* Low Stock and Expiring Products (for supervisors) */}
-                {isSupervisor && (
-                    <Row gutter={16}>
-                        <Col xs={24} md={12}>
-                            <Card title={t('dashboard.lowStockProducts.title')} className="mb-4">
-                                <Table
-                                    columns={lowStockColumns}
-                                    dataSource={lowStockProducts || []}
-                                    rowKey="id"
-                                    pagination={false}
-                                    size="small"
-                                />
-                            </Card>
-                        </Col>
-                        <Col xs={24} md={12}>
-                            <Card title={t('dashboard.expiringProducts.title')} className="mb-4">
-                                <Table
-                                    columns={expiringColumns}
-                                    dataSource={expiringProducts || []}
-                                    rowKey="id"
-                                    pagination={false}
-                                    size="small"
-                                />
-                            </Card>
-                        </Col>
-                    </Row>
                 )}
+
+                <Row gutter={[16, 16]}>
+                    <Col xs={24} lg={12}>
+                        <Card
+                            size="small"
+                            title={t('dashboard.recentSales.title')}
+                            extra={
+                                <Link href={route('sales.index')}>
+                                    <Button type="link" size="small">{t('dashboard.recentSales.viewAll')}</Button>
+                                </Link>
+                            }
+                        >
+                            <Table
+                                columns={salesColumns}
+                                dataSource={recentSales || []}
+                                rowKey="id"
+                                pagination={false}
+                                size="small"
+                                scroll={{ x: 'max-content' }}
+                            />
+                        </Card>
+                    </Col>
+                    <Col xs={24} lg={12}>
+                        <Card
+                            size="small"
+                            title={t('cards.recentSales', 'Recent Card Sales')}
+                            extra={
+                                <Link href={route('cards.sales')}>
+                                    <Button type="link" size="small">{t('dashboard.recentSales.viewAll')}</Button>
+                                </Link>
+                            }
+                        >
+                            <Table
+                                columns={cardSalesColumns}
+                                dataSource={recentCardSales || []}
+                                rowKey="id"
+                                pagination={false}
+                                size="small"
+                                scroll={{ x: 'max-content' }}
+                            />
+                        </Card>
+                    </Col>
+                </Row>
             </div>
         </AppLayout>
     );

@@ -8,8 +8,7 @@ import { initializeTheme } from './hooks/use-appearance';
 import TranslationLoader from './components/TranslationLoader';
 import { RtlProvider } from '@/contexts/RtlContext';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
-const serverUrl = import.meta.env.VITE_SERVER_URL || 'http://192.168.101.143:5173';
+const appName = import.meta.env.VITE_APP_NAME || 'POS Mini';
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,

@@ -18,9 +18,9 @@ export const useReportData = (dailyProfits: ProfitData[], weeklyProfits: ProfitD
   };
 
   const calculateSummary = (data: ProfitData[]): SummaryData => {
-    const totalRevenue = data.reduce((sum, item) => sum + item.total_revenue, 0);
-    const totalCost = data.reduce((sum, item) => sum + item.cost_of_goods, 0);
-    const totalProfit = data.reduce((sum, item) => sum + item.gross_profit, 0);
+    const totalRevenue = data.reduce((sum, item) => sum + (Number(item.total_revenue) || 0), 0);
+    const totalCost = data.reduce((sum, item) => sum + (Number(item.cost_of_goods) || 0), 0);
+    const totalProfit = data.reduce((sum, item) => sum + (Number(item.gross_profit) || 0), 0);
     const avgMargin = totalRevenue > 0 ? totalProfit / totalRevenue : 0;
 
     return { totalRevenue, totalCost, totalProfit, avgMargin };

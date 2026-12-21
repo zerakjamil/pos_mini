@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\StoreSetting;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Middleware;
 use Tighten\Ziggy\Ziggy;
 
@@ -39,10 +41,19 @@ class HandleInertiaRequests extends Middleware
     {
         [$message, $author] = str(Inspiring::quotes()->random())->explode('-');
 
+        $storeName = config('app.name', 'POS Mini');
+        if (Schema::hasTable('store_settings')) {
+            $storeName = (string) StoreSetting::getValue('store_name', $storeName);
+        }
+
         return [
             ...parent::share($request),
-            'name' => config('app.name'),
-            'quote' => ['message' => trim($message), 'author' => trim($author)],
+            'name' => $storeName,
+            'storeInfo' => [
+                'name' => $storeName,
+                'phone' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_phone', '') : '',
+                'address' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_address', '') : '',
+            ],
             'auth' => [
                 'user' => $request->user(),
             ],
@@ -52,6 +63,9 @@ class HandleInertiaRequests extends Middleware
                 'transaction_number' => $request->session()->get('transaction_number'),
                 'sale_id' => $request->session()->get('sale_id'),
                 'debt_id' => $request->session()->get('debt_id'),
+                'card_transaction_number' => $request->session()->get('card_transaction_number'),
+                'card_sale_id' => $request->session()->get('card_sale_id'),
+                'created_debtor' => $request->session()->get('created_debtor'),
             ],
             'ziggy' => fn (): array => [
                 ...(new Ziggy)->toArray(),

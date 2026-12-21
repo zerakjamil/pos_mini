@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect } from 'react';
+import { ConfigProvider } from 'antd';
 import { useTranslation } from 'react-i18next';
 
 interface RtlContextType {
@@ -24,7 +25,20 @@ export function RtlProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <RtlContext.Provider value={{ isRtl }}>
-      {children}
+      <ConfigProvider
+        direction={isRtl ? 'rtl' : 'ltr'}
+        theme={{
+          token: {
+            colorPrimary: '#1d4ed8',
+            borderRadius: 6,
+            fontFamily: isRtl
+              ? "'Noto Sans Arabic', 'Tahoma', 'Arial', sans-serif"
+              : "'Instrument Sans', ui-sans-serif, system-ui, sans-serif",
+          },
+        }}
+      >
+        {children}
+      </ConfigProvider>
     </RtlContext.Provider>
   );
 }

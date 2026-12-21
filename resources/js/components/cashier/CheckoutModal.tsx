@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, InputNumber, Button, Radio, Select, Divider, Row, Col, Space, Tag } from 'antd';
-import { usePage } from '@inertiajs/react';
+import { Modal, InputNumber, Input, Button, Radio, Select, Divider, Row, Col, Tag } from 'antd';
+import { router, usePage } from '@inertiajs/react';
 import { Page } from '@inertiajs/core';
 import { useTranslation } from 'react-i18next';
-import { PlusCircle, X } from 'lucide-react';
+import { PlusCircle, UserPlus, X } from 'lucide-react';
 
 interface DebtorType {
     id: string;
@@ -17,10 +17,10 @@ interface CheckoutModalProps {
     total: number;
     amountPaid: number | null;
     change: number;
-    paymentType: 'cash' | 'debt';
+    paymentType: 'cash' | 'partial' | 'debt';
     selectedDebtor: string | null;
     onAmountPaidChange: (value: number | null) => void;
-    onPaymentTypeChange: (type: 'cash' | 'debt') => void;
+    onPaymentTypeChange: (type: 'cash' | 'partial' | 'debt') => void;
     onDebtorChange: (debtorId: string) => void;
     onComplete: () => void;
     onCancel: () => void;
@@ -28,301 +28,276 @@ interface CheckoutModalProps {
 }
 
 const CheckoutModal: React.FC<CheckoutModalProps> = ({
-                                                         visible,
-                                                         total,
-                                                         amountPaid,
-                                                         change,
-                                                         paymentType,
-                                                         selectedDebtor,
-                                                         onAmountPaidChange,
-                                                         onPaymentTypeChange,
-                                                         onDebtorChange,
-                                                         onComplete,
-                                                         onCancel,
-                                                         loading
-                                                     }) => {
+    visible,
+    total,
+    amountPaid,
+    change,
+    paymentType,
+    selectedDebtor,
+    onAmountPaidChange,
+    onPaymentTypeChange,
+    onDebtorChange,
+    onComplete,
+    onCancel,
+    loading,
+}) => {
     const { t } = useTranslation();
     const pageProps = usePage<Page<{ debtors: DebtorType[] }>>().props;
-    const debtors = pageProps.debtors as DebtorType[];
+    const debtors = (pageProps.debtors || []) as DebtorType[];
 
-    // Track selected denominations
     const [selectedDenominations, setSelectedDenominations] = useState<number[]>([]);
+    const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
+    const [customerName, setCustomerName] = useState('');
+    const [customerPhone, setCustomerPhone] = useState('');
+    const [savingCustomer, setSavingCustomer] = useState(false);
 
-    // Common Iraqi Dinar denominations - added more common denominations
     const denominations = [
         { value: 5000, color: '#e6f7ff' },
         { value: 10000, color: '#fff7e6' },
         { value: 25000, color: '#f6ffed' },
-        { value: 50000, color: '#fff2e8' }
+        { value: 50000, color: '#fff2e8' },
     ];
 
-    // Handle adding a denomination to the total
     const handleAddDenomination = (amount: number) => {
-        const newDenominations = [...selectedDenominations, amount];
-        setSelectedDenominations(newDenominations);
-
-        // Calculate the new total paid amount
-        const newTotal = newDenominations.reduce((sum, value) => sum + value, 0);
-        onAmountPaidChange(newTotal);
+        const next = [...selectedDenominations, amount];
+        setSelectedDenominations(next);
+        onAmountPaidChange(next.reduce((sum, value) => sum + value, 0));
     };
 
-    // Handle quick payment selection (replaces the current amount)
-    const handleQuickAmount = (amount: number) => {
-        setSelectedDenominations([amount]);
-        onAmountPaidChange(amount);
-    };
-
-    // Clear all selected denominations
     const handleClearDenominations = () => {
         setSelectedDenominations([]);
         onAmountPaidChange(null);
     };
 
-    // Set exact amount
     const handleExactAmount = () => {
         setSelectedDenominations([total]);
         onAmountPaidChange(total);
     };
 
-    // Reset selected denominations when modal opens/closes
     useEffect(() => {
-        if (visible) {
-            if (amountPaid) {
-                setSelectedDenominations([amountPaid]);
-            } else {
-                setSelectedDenominations([]);
-            }
-        } else {
+        if (!visible) {
             setSelectedDenominations([]);
         }
-    }, [visible, amountPaid]);
+    }, [visible]);
 
-    // Calculate change whenever amountPaid changes
-    useEffect(() => {
-        if (paymentType === 'cash' && amountPaid !== null) {
-            const calculatedChange = amountPaid > total ? amountPaid - total : 0;
-            if (calculatedChange !== change) {
-                onAmountPaidChange(amountPaid);
+    const handleQuickCreateCustomer = () => {
+        if (!customerName.trim()) return;
+        setSavingCustomer(true);
+        router.post(
+            route('debtors.store'),
+            { name: customerName.trim(), phone: customerPhone.trim() || null, stay_back: true },
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: () => {
+                    setQuickCustomerOpen(false);
+                    setCustomerName('');
+                    setCustomerPhone('');
+                },
+                onFinish: () => setSavingCustomer(false),
             }
-        }
-    }, [amountPaid, total, paymentType]);
+        );
+    };
+
+    const remainingDebt = paymentType === 'partial' ? Math.max(0, total - Number(amountPaid || 0)) : paymentType === 'debt' ? total : 0;
+
+    const submitDisabled =
+        (paymentType === 'cash' && (!amountPaid || amountPaid < total)) ||
+        (paymentType === 'debt' && !selectedDebtor) ||
+        (paymentType === 'partial' && (!selectedDebtor || !amountPaid || amountPaid <= 0 || amountPaid >= total));
 
     return (
-        <Modal
-            title={t('cashier.checkout.title')}
-            open={visible}
-            onCancel={onCancel}
-            width={450}
-            bodyStyle={{ padding: '12px', maxHeight: '70vh', overflowY: 'auto' }} // Added max height and scroll
-            footer={[
-                <Button key="back" onClick={onCancel}>
-                    {t('cashier.checkout.cancel')}
-                </Button>,
-                <Button
-                    key="submit"
-                    type="primary"
-                    loading={loading}
-                    onClick={onComplete}
-                    disabled={paymentType === 'cash' && (!amountPaid || amountPaid < total)}
-                >
-                    {t('cashier.checkout.complete')}
-                </Button>
-            ]}
-        >
-            <div>
-                <div className="text-lg font-semibold mb-2 p-2 bg-gray-100 rounded-md">
-                    {t('cashier.checkout.total', { amount: total.toFixed(0) })}
-                </div>
+        <>
+            <Modal
+                title={t('cashier.checkout.title')}
+                open={visible}
+                onCancel={onCancel}
+                width={480}
+                styles={{ body: { padding: '12px', maxHeight: '72vh', overflowY: 'auto' } }}
+                footer={[
+                    <Button key="back" onClick={onCancel}>
+                        {t('cashier.checkout.cancel')}
+                    </Button>,
+                    <Button key="submit" type="primary" loading={loading} onClick={onComplete} disabled={submitDisabled}>
+                        {t('cashier.checkout.complete')}
+                    </Button>,
+                ]}
+            >
+                <div>
+                    <div className="mb-2 rounded-md bg-gray-100 p-2 text-lg font-semibold tabular-nums">
+                        {t('cashier.checkout.total', { amount: Number(total).toLocaleString('en-US') })}
+                    </div>
 
-                <Divider style={{ margin: '8px 0' }} />
+                    <Divider style={{ margin: '8px 0' }} />
 
-                <div className="mb-2">
                     <Radio.Group
                         value={paymentType}
                         onChange={(e) => onPaymentTypeChange(e.target.value)}
-                        className="mb-2"
+                        className="mb-3"
                         buttonStyle="solid"
-                        size="middle"
                         style={{ width: '100%' }}
                     >
-                        <Radio.Button value="cash" style={{ width: '50%', textAlign: 'center' }}>
+                        <Radio.Button value="cash" style={{ width: '33.3%', textAlign: 'center' }}>
                             {t('cashier.checkout.paymentType.cash')}
                         </Radio.Button>
-                        <Radio.Button value="debt" style={{ width: '50%', textAlign: 'center' }}>
-                            {t('cashier.checkout.paymentType.debt')}
+                        <Radio.Button value="partial" style={{ width: '33.3%', textAlign: 'center' }}>
+                            {t('cards.paymentPartial', 'Partial')}
+                        </Radio.Button>
+                        <Radio.Button value="debt" style={{ width: '33.4%', textAlign: 'center' }}>
+                            {t('cards.paymentDebt', 'Credit')}
                         </Radio.Button>
                     </Radio.Group>
-                </div>
 
-                {paymentType === 'cash' ? (
-                    <div>
-                        <div className="mb-2">
-                            <label
-                                className="block text-sm font-medium text-gray-700 mb-1">{t('cashier.checkout.amountPaid')}</label>
-                            <InputNumber
-                                className="w-full"
-                                min={0}
-                                step={1000}
-                                value={amountPaid}
-                                onChange={(value) => {
-                                    onAmountPaidChange(value as number);
-                                    if (value) {
-                                        setSelectedDenominations([value as number]);
-                                    } else {
-                                        setSelectedDenominations([]);
-                                    }
-                                }}
-                                formatter={(value) => `${t('common.currency')} ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                                parser={(value) => value!.replace(/\IQD\s?|(,*)/g, '')}
-                                size="middle"
-                                style={{ width: '100%', fontSize: '16px' }}
-                                controls={false}
-                            />
-                        </div>
-
-                        {/* Selected denominations - more compact display */}
-                        {selectedDenominations.length > 0 && (
-                            <div className="mb-2 p-1 bg-gray-50 rounded border border-gray-200">
-                                <div className="flex flex-wrap gap-1 mb-1">
-                                    {selectedDenominations.map((amount, index) => (
-                                        <Tag
-                                            key={index}
-                                            color="blue"
-                                            style={{ fontSize: '12px', padding: '2px 6px', margin: '2px' }}
-                                        >
-                                            {Number(amount).toLocaleString()}
-                                        </Tag>
-                                    ))}
-                                    <Tag
-                                        color="red"
-                                        style={{
-                                            cursor: 'pointer',
-                                            fontSize: '12px',
-                                            padding: '2px 6px',
-                                            margin: '2px'
-                                        }}
-                                        onClick={handleClearDenominations}
-                                    >
-                                        <X size={12} />
-                                    </Tag>
-                                </div>
-                                <div className="text-xs text-gray-500 px-2">
-                                    {t('common.total')}: {amountPaid?.toLocaleString()} {t('common.currency')}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Quick payment buttons - more compact grid */}
-                        <div className="mb-2">
-                            <label
-                                className="block text-sm font-medium text-gray-700 mb-1">{t('cashier.checkout.quickPayment')}</label>
-                            <Row gutter={[3, 3]}>
-                                {denominations.map(denom => (
-                                    <Col span={12} key={denom.value}>
-                                        <Button
-                                            onClick={() => handleAddDenomination(denom.value)}
-                                            style={{
-                                                width: '100%',
-                                                height: '34px',
-                                                backgroundColor: denom.color,
-                                                fontWeight: 'bold',
-                                                padding: '0 4px',
-                                                fontSize: '12px'
-                                            }}
-                                        >
-                                            <PlusCircle size={16} style={{ marginRight: '4px' }} />
-                                            {Number(denom.value).toLocaleString()}
-                                        </Button>
-                                    </Col>
-                                ))}
-                            </Row>
-                        </div>
-
-                        {/* Common payment amounts - more compact */}
-                        <div className="mb-2">
-                            <Row gutter={[4, 4]}>
-                                <Col span={12}>
-                                    <Button
-                                        type="primary"
-                                        style={{ width: '100%', height: '32px', fontSize: '12px' }}
-                                        onClick={handleExactAmount}
-                                    >
-                                        {t('cashier.checkout.exactAmount')}
-                                    </Button>
-                                </Col>
-                                <Col span={12}>
-                                    <Button
-                                        danger
-                                        style={{ width: '100%', height: '32px', fontSize: '12px' }}
-                                        onClick={handleClearDenominations}
-                                    >
-                                        {t('cashier.checkout.clear')}
-                                    </Button>
-                                </Col>
-                            </Row>
-                        </div>
-
-                        {/* Change display - more compact */}
-                        {change > 0 && (
-                            <div className="mt-2 p-2 bg-green-50 rounded-md">
-                                <div className="text-base font-semibold text-green-700">
-                                    {t('cashier.checkout.change')}: {change.toLocaleString()} IQD
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                ) : (
-                    <div>
-                        <div className="mb-2">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                    {paymentType !== 'cash' && (
+                        <div className="mb-3">
+                            <label className="mb-1 block text-sm font-medium text-gray-700">
                                 {t('cashier.checkout.selectDebtor')}
                             </label>
-                            <Select
-                                showSearch
-                                style={{ width: '100%' }}
-                                placeholder={t('cashier.checkout.debtorPlaceholder')}
-                                optionFilterProp="children"
-                                value={selectedDebtor}
-                                onChange={onDebtorChange}
-                                filterOption={(input, option) =>
-                                    (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                                }
-                                options={debtors.map((debtor) => ({
-                                    value: debtor.id,
-                                    label: `${debtor.name}${debtor.phone ? ` (${debtor.phone})` : ''}`,
-                                    description: debtor.debts_sum_balance
-                                        ? `${t('cashier.checkout.existingDebt')}: ${debtor.debts_sum_balance.toLocaleString()} IQD`
-                                        : undefined
-                                }))}
-                                optionRender={(option) => (
-                                    <div>
-                                        <div>{option.label}</div>
-                                        {option.data.description && (
-                                            <div className="text-xs text-red-500">{option.data.description}</div>
-                                        )}
-                                    </div>
-                                )}
-                            />
-                        </div>
-
-                        <div className="mt-4">
-                            <div className="text-sm text-gray-600 mb-2">
-                                {t('cashier.checkout.debtDescription')}
-                            </div>
-
-                            <div className="p-2 bg-yellow-50 rounded-md text-sm">
-                                <div className="font-medium text-yellow-800 mb-1">
-                                    {t('cashier.checkout.debtWarning')}
-                                </div>
-                                <div className="text-yellow-700">
-                                    {t('cashier.checkout.debtAmount')}: {Number(total).toLocaleString()} {t('common.currency')}
-                                </div>
+                            <div className="flex gap-2">
+                                <Select
+                                    showSearch
+                                    style={{ flex: 1 }}
+                                    placeholder={t('cashier.checkout.debtorPlaceholder')}
+                                    value={selectedDebtor}
+                                    onChange={onDebtorChange}
+                                    filterOption={(input, option) =>
+                                        String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                                    }
+                                    options={debtors.map((debtor) => ({
+                                        value: debtor.id,
+                                        label: `${debtor.name}${debtor.phone ? ` (${debtor.phone})` : ''}`,
+                                        description: debtor.debts_sum_balance
+                                            ? `${t('ledgers.main', 'Main Store')}: ${debtor.debts_sum_balance.toLocaleString()} ${t('common.currency')}`
+                                            : undefined,
+                                    }))}
+                                    optionRender={(option) => (
+                                        <div>
+                                            <div>{option.label}</div>
+                                            {option.data.description && (
+                                                <div className="text-xs text-red-600">{option.data.description}</div>
+                                            )}
+                                        </div>
+                                    )}
+                                />
+                                <Button icon={<UserPlus size={15} />} onClick={() => setQuickCustomerOpen(true)} />
                             </div>
                         </div>
+                    )}
+
+                    {paymentType !== 'debt' && (
+                        <div>
+                            <div className="mb-2">
+                                <label className="mb-1 block text-sm font-medium text-gray-700">
+                                    {t('cashier.checkout.amountPaid')}
+                                </label>
+                                <InputNumber
+                                    className="w-full"
+                                    min={0}
+                                    step={1000}
+                                    value={amountPaid}
+                                    onChange={(value) => {
+                                        const num = value === null ? null : Number(value);
+                                        onAmountPaidChange(num);
+                                        setSelectedDenominations(num ? [num] : []);
+                                    }}
+                                    addonAfter={t('common.currency')}
+                                    style={{ width: '100%', fontSize: '16px' }}
+                                    controls={false}
+                                />
+                            </div>
+
+                            {paymentType === 'cash' && (
+                                <>
+                                    {selectedDenominations.length > 0 && (
+                                        <div className="mb-2 rounded border border-gray-200 bg-gray-50 p-1">
+                                            <div className="flex flex-wrap gap-1">
+                                                {selectedDenominations.map((amount, index) => (
+                                                    <Tag key={index} color="blue">
+                                                        {Number(amount).toLocaleString()}
+                                                    </Tag>
+                                                ))}
+                                                <Tag color="red" style={{ cursor: 'pointer' }} onClick={handleClearDenominations}>
+                                                    <X size={12} />
+                                                </Tag>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <Row gutter={[4, 4]} className="mb-2">
+                                        {denominations.map((denom) => (
+                                            <Col span={12} key={denom.value}>
+                                                <Button
+                                                    onClick={() => handleAddDenomination(denom.value)}
+                                                    style={{
+                                                        width: '100%',
+                                                        height: '34px',
+                                                        backgroundColor: denom.color,
+                                                        fontWeight: 'bold',
+                                                    }}
+                                                >
+                                                    <PlusCircle size={15} className="inline me-1" />
+                                                    {Number(denom.value).toLocaleString()}
+                                                </Button>
+                                            </Col>
+                                        ))}
+                                    </Row>
+
+                                    <Row gutter={[4, 4]} className="mb-2">
+                                        <Col span={12}>
+                                            <Button type="primary" block onClick={handleExactAmount}>
+                                                {t('cashier.checkout.exactAmount')}
+                                            </Button>
+                                        </Col>
+                                        <Col span={12}>
+                                            <Button danger block onClick={handleClearDenominations}>
+                                                {t('cashier.checkout.clear')}
+                                            </Button>
+                                        </Col>
+                                    </Row>
+                                </>
+                            )}
+
+                            {paymentType === 'cash' && change > 0 && (
+                                <div className="mt-2 rounded-md bg-emerald-50 p-2 text-base font-semibold text-emerald-700 tabular-nums">
+                                    {t('cashier.checkout.change')}: {change.toLocaleString()} {t('common.currency')}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {remainingDebt > 0 && (
+                        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                            <div className="font-medium">{t('cashier.checkout.debtWarning')}</div>
+                            <div className="tabular-nums">
+                                {t('cashier.checkout.debtAmount')}:{' '}
+                                <strong>{Number(remainingDebt).toLocaleString()} {t('common.currency')}</strong>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </Modal>
+
+            <Modal
+                title={t('debtors.addNewDebtor')}
+                open={quickCustomerOpen}
+                onCancel={() => setQuickCustomerOpen(false)}
+                onOk={handleQuickCreateCustomer}
+                confirmLoading={savingCustomer}
+                okText={t('common.save', 'Save')}
+                cancelText={t('common.cancel')}
+            >
+                <div className="space-y-3">
+                    <div>
+                        <div className="mb-1 text-sm font-medium">{t('debtors.name')}</div>
+                        <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} autoFocus />
                     </div>
-                )}
-            </div>
-        </Modal>
+                    <div>
+                        <div className="mb-1 text-sm font-medium">{t('debtors.phone')}</div>
+                        <Input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
+                    </div>
+                </div>
+            </Modal>
+        </>
     );
 };
 

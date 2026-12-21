@@ -2,85 +2,89 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{Sale, User, Product};
+use App\Models\{Card, CardSale, Debt, Product, Sale, User};
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Inertia\{Inertia, Response};
 use Illuminate\Routing\Controller as Controller;
+use Illuminate\Support\Facades\DB;
+use Inertia\{Inertia, Response};
 
 class DashboardController extends Controller
 {
-    /**
-     * Create a new controller instance.
-     */
     public function __construct()
     {
         $this->middleware('auth');
     }
 
-    /**
-     * Display the dashboard.
-     */
     public function index(Request $request): Response
     {
         $user = $request->user();
         $isSupervisor = $user->role === 'supervisor';
 
+        $todayMainSalesQuery = Sale::whereDate('created_at', Carbon::today());
+        if (!$isSupervisor) {
+            $todayMainSalesQuery->where('user_id', $user->id);
+        }
+        $todayMainSales = (float) $todayMainSalesQuery->sum('total_amount');
+
+        $todayMainProfit = 0.0;
+        if ($isSupervisor) {
+            $mainItems = DB::table('sale_items')
+                ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+                ->leftJoin('products', 'sale_items.product_id', '=', 'products.id')
+                ->whereDate('sales.created_at', Carbon::today())
+                ->select(
+                    'sale_items.subtotal',
+                    'sale_items.quantity',
+                    'sale_items.unit_cost',
+                    'products.batch_price',
+                    'products.units_per_batch'
+                )
+                ->get();
+
+            foreach ($mainItems as $item) {
+                $unitCost = $item->unit_cost !== null
+                    ? (float) $item->unit_cost
+                    : (($item->batch_price !== null && $item->units_per_batch && (float) $item->units_per_batch > 0)
+                        ? (float) $item->batch_price / (float) $item->units_per_batch
+                        : 0.0);
+                $todayMainProfit += ((float) $item->subtotal) - ($unitCost * (int) $item->quantity);
+            }
+        }
+
+        $todayCardStats = CardSale::whereDate('created_at', Carbon::today())
+            ->selectRaw('COUNT(*) as sales_count, COALESCE(SUM(total_amount), 0) as revenue, COALESCE(SUM(total_profit), 0) as profit')
+            ->first();
+
         $stats = [
-            'todaySales' => $this->getTodaySales($user, $isSupervisor),
+            'todaySales' => round($todayMainSales, 2),
+            'todayMainProfit' => round($todayMainProfit, 2),
+            'mainDebtBalance' => round((float) Debt::mainStore()->sum('balance'), 2),
             'productsCount' => Product::count(),
             'transactionsCount' => Sale::count(),
+            'todayCardSales' => round((float) ($todayCardStats->revenue ?? 0), 2),
+            'todayCardProfit' => round((float) ($todayCardStats->profit ?? 0), 2),
+            'cardDebtBalance' => round((float) Debt::cardStore()->sum('balance'), 2),
+            'cardTypesCount' => Card::where('is_active', true)->count(),
+            'lowStockCardsCount' => Card::where('is_active', true)->whereColumn('stock', '<=', 'reorder_level')->count(),
         ];
 
-        // Add user count for supervisors
         if ($isSupervisor) {
             $stats['usersCount'] = User::count();
         }
 
-        // Recent sales - limit to user's sales if not supervisor
-        $recentSales = $this->getRecentSales($user, $isSupervisor);
-
-        // Low stock and expiring products for supervisors
-        $lowStockProducts = [];
-        $expiringProducts = [];
-
-        if ($isSupervisor) {
-            $lowStockProducts = $this->getLowStockProducts();
-            $expiringProducts = $this->getExpiringProducts();
-        }
-
         return Inertia::render('dashboard', [
             'stats' => $stats,
-            'recentSales' => $recentSales,
-            'lowStockProducts' => $lowStockProducts,
-            'expiringProducts' => $expiringProducts,
+            'recentSales' => $this->getRecentSales($user, $isSupervisor),
+            'recentCardSales' => CardSale::with('debtor:id,name')->latest()->take(5)->get(),
+            'lowStockProducts' => $isSupervisor ? $this->getLowStockProducts() : [],
+            'expiringProducts' => $isSupervisor ? $this->getExpiringProducts() : [],
         ]);
     }
 
-    /**
-     * Get today's sales amount.
-     */
-    private function getTodaySales(User $user, bool $isSupervisor): float
-    {
-        $query = Sale::whereDate('created_at', Carbon::today());
-
-        if (!$isSupervisor) {
-            $query->where('user_id', $user->id);
-        }
-
-        $todaySales = $query->sum('total_amount');
-
-        return $todaySales;
-    }
-
-    /**
-     * Get recent sales with management information.
-     */
     private function getRecentSales(User $user, bool $isSupervisor): array
     {
         $query = Sale::with('user')->latest();
-
-        // If not supervisor, only show user's sales
         if (!$isSupervisor) {
             $query->where('user_id', $user->id);
         }
@@ -89,21 +93,22 @@ class DashboardController extends Controller
             return [
                 'id' => $sale->id,
                 'transaction_number' => $sale->transaction_number,
-                'total_amount' => $sale->total_amount,
+                'total_amount' => (float) $sale->total_amount,
+                'payment_status' => $sale->payment_status,
                 'created_at' => $sale->created_at,
                 'cashier_name' => $sale->user ? $sale->user->name : 'Unknown',
             ];
         })->toArray();
     }
 
-    /**
-     * Get products with low stock.
-     */
     private function getLowStockProducts(): array
     {
-        return Product::whereRaw('stock <= reorder_level')
-            ->where('stock', '>', 0)
-            ->orWhere('stock', 0)
+        return Product::where(function ($query) {
+            $query->where(function ($sub) {
+                $sub->whereNotNull('reorder_level')
+                    ->whereColumn('stock', '<=', 'reorder_level');
+            })->orWhere('stock', '<=', 0);
+        })
             ->take(5)
             ->get()
             ->map(function ($product) {
@@ -111,15 +116,12 @@ class DashboardController extends Controller
                     'id' => $product->id,
                     'name' => $product->name,
                     'stock' => $product->stock,
-                    'reorder_level' => $product->reorder_level,
+                    'reorder_level' => $product->reorder_level ?? 0,
                 ];
             })
             ->toArray();
     }
 
-    /**
-     * Get products that are expiring soon or already expired.
-     */
     private function getExpiringProducts(): array
     {
         $today = Carbon::today();
@@ -128,7 +130,7 @@ class DashboardController extends Controller
         return Product::whereNotNull('expiration_date')
             ->where(function ($query) use ($today, $thirtyDaysFromNow) {
                 $query->whereBetween('expiration_date', [$today, $thirtyDaysFromNow])
-                      ->orWhere('expiration_date', '<', $today);
+                    ->orWhere('expiration_date', '<', $today);
             })
             ->take(5)
             ->get()

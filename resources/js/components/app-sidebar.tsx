@@ -5,15 +5,17 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, Sid
 import { Link, usePage } from '@inertiajs/react';
 import {
     BarChart2,
-    ClipboardIcon,
+    ClipboardList,
+    CreditCard,
     Folder,
     LayoutGrid,
     Package,
     PieChart,
+    Receipt,
+    Settings,
     ShoppingCart,
+    Smartphone,
     Users,
-    Wallet,
-    ArrowLeftRight
 } from 'lucide-react';
 import AppLogo from './app-logo';
 import { useTranslation } from 'react-i18next';
@@ -25,13 +27,18 @@ export function AppSidebar() {
     const { auth } = usePage().props as any;
     const user = auth?.user;
     const isSupervisor = user?.role === 'supervisor';
-    const {isRtl} = useRtl();
+    const { isRtl } = useRtl();
 
-    const mainNavItems: ExtendedNavItem[] = [
+    const mainNavItems: any[] = [
         {
             title: t('sidebar.dashboard'),
             href: '/dashboard',
             icon: LayoutGrid,
+        },
+        {
+            title: t('sidebar.cashier'),
+            href: '/cashier',
+            icon: ShoppingCart,
         },
         {
             title: t('sidebar.products'),
@@ -44,9 +51,24 @@ export function AppSidebar() {
             icon: BarChart2,
         },
         {
-            title: t('sidebar.cashier'),
-            href: '/cashier',
-            icon: ShoppingCart,
+            title: t('cards.nav.cashier', 'Card Cashier'),
+            href: '/cards/cashier',
+            icon: Smartphone,
+        },
+        {
+            title: t('cards.nav.inventory', 'Cards Stock'),
+            href: '/cards',
+            icon: CreditCard,
+        },
+        {
+            title: t('cards.nav.sales', 'Card Sales'),
+            href: '/cards/sales',
+            icon: Receipt,
+        },
+        {
+            title: t('cards.nav.debts', 'Card Debts'),
+            href: '/cards/debts',
+            icon: ClipboardList,
         },
         {
             title: t('sidebar.debtors'),
@@ -56,12 +78,11 @@ export function AppSidebar() {
         {
             title: t('sidebar.debts'),
             href: '/debts',
-            icon: ClipboardIcon,
+            icon: ClipboardList,
         },
-
     ];
 
-    const supervisorNavItems: ExtendedNavItem[] = [
+    const supervisorNavItems: any[] = [
         {
             title: t('sidebar.reports'),
             href: '/reports',
@@ -73,22 +94,13 @@ export function AppSidebar() {
             icon: Folder,
         },
         {
-            title: t('sidebar.safeAccounts'),
-            href: '/safe-accounts',
-            icon: Wallet,
-        },
-        {
-            title: t('sidebar.safeTransactions'),
-            href: '/safe-transactions',
-            icon: ArrowLeftRight,
+            title: t('storeSettings.navTitle', 'Store & Partners'),
+            href: '/settings/store',
+            icon: Settings,
         },
     ];
 
     const navItems = isSupervisor ? [...mainNavItems, ...supervisorNavItems] : mainNavItems;
-
-    const footerNavItems: ExtendedNavItem[] = [
-        // Your footer nav items here
-    ];
 
     return (
         <Sidebar collapsible="icon" variant="inset" side={isRtl ? 'right' : 'left'} className="h-screen">
@@ -109,7 +121,7 @@ export function AppSidebar() {
             </SidebarContent>
 
             <SidebarFooter>
-                <NavFooter items={footerNavItems} className="mt-auto" />
+                <NavFooter items={[]} className="mt-auto" />
                 <LanguageSwitcher />
                 <NavUser />
             </SidebarFooter>

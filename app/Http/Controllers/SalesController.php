@@ -8,11 +8,10 @@ use App\Models\Debtor;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
-use Illuminate\Http\Request;
+use Illuminate\Routing\Controller as Controller;
 use Illuminate\Support\Facades\{DB, Log};
 use Illuminate\Support\Str;
 use Inertia\{Inertia, Response};
-use Illuminate\Routing\Controller as Controller;
 
 class SalesController extends Controller
 {
@@ -21,148 +20,167 @@ class SalesController extends Controller
         $validated = $request->validated();
 
         try {
-            DB::beginTransaction();
+            $result = DB::transaction(function () use ($validated) {
+                $transactionNumber = 'TRX-' . strtoupper(Str::random(10));
+                $paymentType = $validated['payment_type'];
+                $totalAmount = 0.0;
+                $preparedItems = [];
 
-            // Generate a unique transaction number
-            $transactionNumber = 'TRX-' . strtoupper(Str::random(10));
+                foreach ($validated['items'] as $item) {
+                    $product = Product::query()->lockForUpdate()->findOrFail($item['id']);
+                    $qty = (int) $item['quantity'];
 
-            // Create the sale record
-            $saleData = [
-                'user_id' => auth()->id(),
-                'transaction_number' => $transactionNumber,
-                'total_amount' => $validated['total_amount'],
-                'amount_paid' => $validated['payment_type'] === 'cash' ? $validated['amount_paid'] : 0,
-                'change_amount' => $validated['payment_type'] === 'cash' ? $validated['change'] : 0,
-                'payment_method' => $validated['payment_method'],
-                'payment_status' => $validated['payment_type'] === 'cash' ? 'paid' : 'debt',
-                'cashier_name' => auth()->user()->name,
-            ];
+                    if ($product->stock < $qty) {
+                        throw new \RuntimeException("Insufficient stock for {$product->name} ({$product->stock} remaining).");
+                    }
 
-            // If it's a debt, add the debtor information
-            if ($validated['payment_type'] === 'debt' && isset($validated['debtor_id'])) {
-                $debtor = Debtor::findOrFail($validated['debtor_id']);
-                $saleData['debtor_id'] = $debtor->id;
-                $saleData['customer_name'] = $debtor->name;
-                $saleData['customer_phone'] = $debtor->phone;
-            }
+                    $unitPrice = (float) $item['price'];
+                    $unitCost = 0.0;
+                    if ($product->batch_price !== null && $product->units_per_batch && (float) $product->units_per_batch > 0) {
+                        $unitCost = round((float) $product->batch_price / (float) $product->units_per_batch, 2);
+                    }
 
-            $sale = Sale::create($saleData);
+                    $subtotal = round($unitPrice * $qty, 2);
+                    $totalAmount += $subtotal;
 
-            // Create sale items
-            foreach ($validated['items'] as $item) {
-                $product = Product::findOrFail($item['id']);
+                    $preparedItems[] = [
+                        'product' => $product,
+                        'quantity' => $qty,
+                        'unit_price' => $unitPrice,
+                        'unit_cost' => $unitCost,
+                        'subtotal' => $subtotal,
+                    ];
+                }
 
-                SaleItem::create([
-                    'sale_id' => $sale->id,
-                    'product_id' => $product->id,
-                    'product_name' => $product->name,
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['price'],
-                    'subtotal' => $item['subtotal'],
-                ]);
+                $totalAmount = round($totalAmount, 2);
+                $rawPaid = (float) ($validated['amount_paid'] ?? 0);
 
-                // Update product stock
-                $product->stock -= $item['quantity'];
-                $product->save();
-            }
+                if ($paymentType === 'cash') {
+                    if ($rawPaid < $totalAmount) {
+                        throw new \RuntimeException('Amount paid must be at least equal to the total.');
+                    }
+                    $recordedPaid = $totalAmount;
+                    $changeAmount = round($rawPaid - $totalAmount, 2);
+                    $paymentStatus = 'paid';
+                    $debtAmount = 0.0;
+                } elseif ($paymentType === 'partial') {
+                    if ($rawPaid <= 0 || $rawPaid >= $totalAmount) {
+                        throw new \RuntimeException('Partial payment must be greater than 0 and less than the total.');
+                    }
+                    $recordedPaid = round($rawPaid, 2);
+                    $changeAmount = 0.0;
+                    $paymentStatus = 'partial';
+                    $debtAmount = round($totalAmount - $recordedPaid, 2);
+                } else {
+                    $recordedPaid = 0.0;
+                    $changeAmount = 0.0;
+                    $paymentStatus = 'debt';
+                    $debtAmount = $totalAmount;
+                }
 
-            // If payment type is debt, create a debt record
-            if ($validated['payment_type'] === 'debt') {
-                // Create a description for the debt
-                $itemCount = count($validated['items']);
-                $description = "Sale transaction #{$transactionNumber} with {$itemCount} items";
-
-                // Set due date to 30 days from now by default
-                $dueDate = now()->addDays(30)->toDateString();
-
-                // Create the debt record
-                $debt = Debt::create([
-                    'debtor_id' => $validated['debtor_id'],
-                    'amount' => $validated['total_amount'],
-                    'balance' => $validated['total_amount'], // Initially, balance equals the full amount
-                    'description' => $description,
-                    'due_date' => $dueDate,
-                    'status' => 'pending',
-                ]);
-            }
-
-            DB::commit();
-
-            // Set flash data for the redirect
-            return redirect()->route('cashier')
-                ->with([
-                    'success' => 'Transaction completed successfully!',
+                $saleData = [
+                    'user_id' => auth()->id(),
                     'transaction_number' => $transactionNumber,
-                    'sale_id' => $sale->id,
-                    'debt_id' => $debt->id ?? null
-                ]);
-        } catch (\Exception $e) {
-            DB::rollBack();
+                    'total_amount' => $totalAmount,
+                    'amount_paid' => $recordedPaid,
+                    'change_amount' => $changeAmount,
+                    'payment_method' => $validated['payment_method'],
+                    'payment_status' => $paymentStatus,
+                    'cashier_name' => auth()->user()->name,
+                ];
+
+                $debtor = null;
+                if (in_array($paymentType, ['debt', 'partial'], true) && !empty($validated['debtor_id'])) {
+                    $debtor = Debtor::findOrFail($validated['debtor_id']);
+                    $saleData['debtor_id'] = $debtor->id;
+                    $saleData['customer_name'] = $debtor->name;
+                    $saleData['customer_phone'] = $debtor->phone;
+                }
+
+                $sale = Sale::create($saleData);
+
+                foreach ($preparedItems as $item) {
+                    /** @var Product $product */
+                    $product = $item['product'];
+                    SaleItem::create([
+                        'sale_id' => $sale->id,
+                        'product_id' => $product->id,
+                        'product_name' => $product->name,
+                        'quantity' => $item['quantity'],
+                        'unit_price' => $item['unit_price'],
+                        'unit_cost' => $item['unit_cost'],
+                        'subtotal' => $item['subtotal'],
+                    ]);
+
+                    $product->stock -= $item['quantity'];
+                    $product->save();
+                }
+
+                $debt = null;
+                if ($debtAmount > 0 && $debtor) {
+                    $itemCount = count($preparedItems);
+                    $description = $paymentType === 'partial'
+                        ? "Main store sale #{$transactionNumber} (partial payment, {$itemCount} items)"
+                        : "Main store sale #{$transactionNumber} ({$itemCount} items)";
+
+                    $debt = Debt::create([
+                        'debtor_id' => $debtor->id,
+                        'store_type' => 'main',
+                        'sale_id' => $sale->id,
+                        'amount' => $debtAmount,
+                        'balance' => $debtAmount,
+                        'description' => $description,
+                        'due_date' => $validated['due_date'] ?? now()->addDays(30)->toDateString(),
+                        'status' => 'pending',
+                    ]);
+                }
+
+                return compact('sale', 'debt', 'transactionNumber');
+            });
+
+            return redirect()->route('cashier')->with([
+                'success' => 'Transaction completed successfully!',
+                'transaction_number' => $result['transactionNumber'],
+                'sale_id' => $result['sale']->id,
+                'debt_id' => $result['debt']?->id,
+            ]);
+        } catch (\Throwable $e) {
             Log::error('Transaction failed: ' . $e->getMessage());
 
-            // Redirect back with error message
-            return redirect()->route('cashier')
-                ->with('error', 'Transaction failed: ' . $e->getMessage());
+            return redirect()->route('cashier')->with('error', 'Transaction failed: ' . $e->getMessage());
         }
-        }
+    }
 
-    /**
-     * Display a listing of sales.
-     */
     public function index(): Response
     {
-        if (auth()->user()->isSupervisor()) {
-            $sales = Sale::with(['items', 'user', 'debtor'])
-                ->latest()
-                ->get()
-                ->map(function ($sale) {
-                    return [
-                        'id' => $sale->id,
-                        'transaction_number' => $sale->transaction_number,
-                        'total_amount' => $sale->total_amount,
-                        'amount_paid' => $sale->amount_paid,
-                        'change_amount' => $sale->change_amount,
-                        'payment_method' => $sale->payment_method,
-                        'payment_status' => $sale->payment_status,
-                        'cashier_name' => $sale->cashier_name,
-                        'customer_name' => $sale->customer_name,
-                        'created_at' => $sale->created_at,
-                        'items_count' => $sale->items->count(),
-                        'user' => $sale->user ? [
-                            'id' => $sale->user->id,
-                            'name' => $sale->user->name,
-                        ] : null,
-                        'debtor' => $sale->debtor ? [
-                            'id' => $sale->debtor->id,
-                            'name' => $sale->debtor->name,
-                        ] : null
-                    ];
-                });
-        } else {
-            $sales = Sale::with(['items', 'debtor'])
-                ->where('user_id', auth()->id())
-                ->latest()
-                ->get()
-                ->map(function ($sale) {
-                    return [
-                        'id' => $sale->id,
-                        'transaction_number' => $sale->transaction_number,
-                        'total_amount' => $sale->total_amount,
-                        'amount_paid' => $sale->amount_paid,
-                        'change_amount' => $sale->change_amount,
-                        'payment_method' => $sale->payment_method,
-                        'payment_status' => $sale->payment_status,
-                        'cashier_name' => $sale->cashier_name,
-                        'customer_name' => $sale->customer_name,
-                        'created_at' => $sale->created_at,
-                        'items_count' => $sale->items->count(),
-                        'debtor' => $sale->debtor ? [
-                            'id' => $sale->debtor->id,
-                            'name' => $sale->debtor->name,
-                        ] : null
-                    ];
-                });
+        $query = Sale::with(['items', 'user', 'debtor'])->latest();
+        if (!auth()->user()->isSupervisor()) {
+            $query->where('user_id', auth()->id());
         }
+
+        $sales = $query->get()->map(function ($sale) {
+            return [
+                'id' => $sale->id,
+                'transaction_number' => $sale->transaction_number,
+                'total_amount' => $sale->total_amount,
+                'amount_paid' => $sale->amount_paid,
+                'change_amount' => $sale->change_amount,
+                'payment_method' => $sale->payment_method,
+                'payment_status' => $sale->payment_status,
+                'cashier_name' => $sale->cashier_name,
+                'customer_name' => $sale->customer_name,
+                'created_at' => $sale->created_at,
+                'items_count' => $sale->items->count(),
+                'user' => $sale->user ? [
+                    'id' => $sale->user->id,
+                    'name' => $sale->user->name,
+                ] : null,
+                'debtor' => $sale->debtor ? [
+                    'id' => $sale->debtor->id,
+                    'name' => $sale->debtor->name,
+                ] : null,
+            ];
+        });
 
         return Inertia::render('Sales/Index', [
             'sales' => $sales,
@@ -176,7 +194,7 @@ class SalesController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
-        $sale->load(['items.product', 'user']);
+        $sale->load(['items.product', 'user', 'debtor', 'debt']);
 
         return Inertia::render('Sales/Show', [
             'sale' => $sale,
@@ -184,22 +202,14 @@ class SalesController extends Controller
         ]);
     }
 
-    /**
-     * Show the form for creating a new sale.
-     */
     public function create(): Response
     {
         return Inertia::render('Sales/Create');
     }
-    /**
-     * Get sale details by transaction number.
-     *
-     * @param string $transactionNumber
-     * @return \Illuminate\Http\JsonResponse
-     */
+
     public function getByTransactionNumber($transactionNumber)
     {
-        $sale = Sale::with('items')
+        $sale = Sale::with(['items', 'debtor', 'debt'])
             ->where('transaction_number', $transactionNumber)
             ->first();
 
@@ -209,5 +219,4 @@ class SalesController extends Controller
 
         return response()->json($sale);
     }
-
 }

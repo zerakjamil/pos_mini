@@ -95,16 +95,16 @@ public function show(Product $product): Response
                 ];
             });
 
-        // Get debtors with their current balance
-        $debtors = Debtor::withSum('debts', 'balance')
+        // Get debtors with their MAIN STORE balance only (separate from Card Store debt)
+        $debtors = Debtor::withSum(['debts as main_balance' => fn ($q) => $q->where('store_type', 'main')], 'balance')
             ->orderBy('name')
             ->get()
             ->map(function ($debtor) {
                 return [
-                    'id' => (string)$debtor->id,
+                    'id' => (string) $debtor->id,
                     'name' => $debtor->name,
                     'phone' => $debtor->phone ?? '',
-                    'debts_sum_balance' => (float)($debtor->debts_sum_balance ?? 0), // Ensure it's a number
+                    'debts_sum_balance' => (float) ($debtor->main_balance ?? 0),
                 ];
             });
 

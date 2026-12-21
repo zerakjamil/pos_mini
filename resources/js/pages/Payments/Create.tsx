@@ -105,9 +105,7 @@ export default function Create({ debt }: Props) {
                                 placeholder={t('payments.enterPaymentAmount')}
                                 min={0}
                                 max={debt.balance}
-                                addonBefore={t('common.currency')}
-                                formatter={(value) => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}
-                                parser={(value) => value!.replace(/\$\s?|(,*)/g, '')}
+                                addonAfter={t('common.currency')}
                             />
                         </Form.Item>
 
