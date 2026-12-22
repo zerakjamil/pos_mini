@@ -250,12 +250,19 @@ jobs:
           }
           if (-not $url2) { throw "POSMini.exe failed on second launch (restart)" }
 
-          # Check DB directly persisted the card using bundled PHP
+          # Check DB directly persisted the card using bundled PHP (no quoting ambiguity)
           $php = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.exe"
           $ini = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.ini"
           $ext = "$env:LOCALAPPDATA\Programs\POS Mini\php\ext"
           $db = "$dataDir\database.sqlite"
-          $count = & $php -c $ini -d "extension_dir=$ext" -r "`$pdo=new PDO('sqlite:$($db -replace '\\','/')'); echo `$pdo->query(\"SELECT COUNT(*) FROM cards WHERE name='Korek 5000 E2E'\")->fetchColumn();"
+          @'
+          <?php
+          $db = getenv('CHECK_DB');
+          $pdo = new PDO('sqlite:' . $db);
+          echo $pdo->query("SELECT COUNT(*) FROM cards WHERE name='Korek 5000 E2E'")->fetchColumn();
+          '@ | Set-Content -Path "check-db.php" -Encoding ASCII
+          $env:CHECK_DB = $db
+          $count = (& $php -c $ini -d "extension_dir=$ext" "check-db.php").Trim()
           if ($count -ne "1") { throw "Persistence check failed: expected 1 card row after restart, got '$count'" }
           Write-Host "OK Restart persistence verified! Card persisted in SQLite across restart at $url2"
 
