@@ -56,7 +56,7 @@ jobs:
           SESSION_LIFETIME=720
           QUEUE_CONNECTION=sync
           CACHE_STORE=file
-          "@ | Set-Content -Path ".env" -Encoding UTF8
+          "@ | Set-Content -Path ".env" -Encoding ASCII
           php artisan key:generate --force
 
       - name: Compile native Windows launcher (POSMini.exe)
@@ -65,10 +65,12 @@ jobs:
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           New-Item -ItemType Directory -Force -Path "windows\stage" | Out-Null
           & $csc /target:winexe /out:"windows\stage\POSMini.exe" `
+            /win32icon:"windows\posmini.ico" `
             /r:System.Windows.Forms.dll /r:System.Drawing.dll `
             "windows\POSMiniLauncher.cs"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile POSMini.exe" }
 
-      - name: Stage application and portable PHP runtime
+      - name: Stage application, portable PHP, and VC++ runtime
         shell: pwsh
         run: |
           $stage = "windows\stage"
@@ -77,20 +79,172 @@ jobs:
             Copy-Item -Path $item -Destination "$stage\$item" -Recurse -Force
           }
 
-          # Remove local sqlite file so each client starts clean
+          Copy-Item -Path "windows\router.php" -Destination "$stage\router.php" -Force
+
+          # Clear any local sqlite / cached bootstrap files so each client starts clean
           if (Test-Path "$stage\database\database.sqlite") {
             Remove-Item "$stage\database\database.sqlite" -Force
           }
+          Remove-Item "$stage\bootstrap\cache\*.php" -Force -ErrorAction SilentlyContinue
 
-          # Bundle the installed Windows PHP runtime with a portable php.ini
+          # Bundle portable PHP runtime + clean relative php.ini
           $phpDir = Split-Path (Get-Command php).Source -Parent
           New-Item -ItemType Directory -Force -Path "$stage\php" | Out-Null
           Copy-Item -Path "$phpDir\*" -Destination "$stage\php" -Recurse -Force
-          $iniPath = "$stage\php\php.ini"
-          if (Test-Path $iniPath) {
-            $ini = Get-Content $iniPath -Raw
-            $ini = $ini -replace '(?m)^extension_dir\s*=.*$', 'extension_dir = "ext"'
-            Set-Content -Path $iniPath -Value $ini -Encoding ASCII
+
+          # Copy VC++ runtime DLLs directly beside php.exe as well as bundling vc_redist.x64.exe
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $sysDll = Join-Path $env:WINDIR "System32\$dll"
+            if (Test-Path $sysDll) {
+              Copy-Item -Path $sysDll -Destination "$stage\php\$dll" -Force
+            }
+          }
+
+          $cleanIni = @"
+          [PHP]
+          engine = On
+          short_open_tag = Off
+          precision = 14
+          output_buffering = 4096
+          zlib.output_compression = Off
+          implicit_flush = Off
+          serialize_precision = -1
+          max_execution_time = 120
+          max_input_time = 120
+          memory_limit = 512M
+          error_reporting = E_ALL & ~E_DEPRECATED & ~E_STRICT
+          display_errors = Off
+          display_startup_errors = Off
+          log_errors = On
+          variables_order = "GPCS"
+          request_order = "GP"
+          register_argc_argv = Off
+          auto_globals_jit = On
+          post_max_size = 64M
+          upload_max_filesize = 32M
+          default_mimetype = "text/html"
+          default_charset = "UTF-8"
+          extension_dir = "ext"
+          enable_dl = Off
+          file_uploads = On
+          max_file_uploads = 20
+          allow_url_fopen = On
+          default_socket_timeout = 60
+
+          extension=mbstring
+          extension=openssl
+          extension=pdo_sqlite
+          extension=sqlite3
+          extension=fileinfo
+          extension=curl
+
+          [Date]
+          date.timezone = Asia/Baghdad
+
+          [sqlite3]
+          sqlite3.defensive = On
+          "@
+          Set-Content -Path "$stage\php\php.ini" -Value $cleanIni -Encoding ASCII
+
+          # Download official Microsoft VC++ 2015-2022 Redistributable (x64) for offline install if missing on client PC
+          New-Item -ItemType Directory -Force -Path "$stage\prereq" | Out-Null
+          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "$stage\prereq\vc_redist.x64.exe"
+
+      - name: Smoke test staged bundle (simulates clean client PC with spaces in path & no PHP/Node on PATH)
+        shell: pwsh
+        run: |
+          $testInstall = "C:\Temp\POS Mini Smoke"
+          $testData = "C:\Temp\POSMiniDataTest"
+          Remove-Item $testInstall -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item $testData -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item "windows\stage" $testInstall -Recurse -Force
+
+          New-Item -ItemType Directory -Force -Path "$testData\cache" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$testData\storage\app\public" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$testData\storage\framework\cache\data" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$testData\storage\framework\sessions" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$testData\storage\framework\views" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$testData\storage\logs" | Out-Null
+          New-Item -ItemType File -Force -Path "$testData\database.sqlite" | Out-Null
+
+          $origPath = $env:PATH
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          Remove-Item Env:PHPRC -ErrorAction SilentlyContinue
+          Remove-Item Env:PHP_INI_SCAN_DIR -ErrorAction SilentlyContinue
+          $env:DB_CONNECTION = "sqlite"
+          $env:DB_DATABASE = "$testData\database.sqlite"
+          $env:LARAVEL_STORAGE_PATH = "$testData\storage"
+          $env:APP_PACKAGES_CACHE = "$testData\cache\packages.php"
+          $env:APP_SERVICES_CACHE = "$testData\cache\services.php"
+          $env:APP_CONFIG_CACHE = "$testData\cache\config.php"
+          $env:APP_ROUTES_CACHE = "$testData\cache\routes-v7.php"
+          $env:APP_EVENTS_CACHE = "$testData\cache\events.php"
+          $env:VIEW_COMPILED_PATH = "$testData\storage\framework\views"
+          $env:FORCE_HTTPS = "false"
+          $env:APP_DEBUG = "false"
+          $env:SESSION_DRIVER = "file"
+          $env:CACHE_STORE = "file"
+
+          $phpExe = "$testInstall\php\php.exe"
+          $phpIni = "$testInstall\php\php.ini"
+          $phpExt = "$testInstall\php\ext"
+
+          Write-Host "Checking bundled PHP extensions..."
+          $mods = & $phpExe -c $phpIni -d "extension_dir=$phpExt" -m
+          foreach ($req in @("mbstring", "openssl", "pdo_sqlite", "sqlite3", "fileinfo", "curl")) {
+            if ($mods -notcontains $req) {
+              Write-Host ($mods -join ", ")
+              throw "Required PHP extension missing: $req"
+            }
+          }
+
+          Push-Location $testInstall
+          & $phpExe -c $phpIni -d "extension_dir=$phpExt" artisan migrate --force
+          if ($LASTEXITCODE -ne 0) { throw "artisan migrate failed" }
+          & $phpExe -c $phpIni -d "extension_dir=$phpExt" artisan db:seed --force
+          if ($LASTEXITCODE -ne 0) { throw "artisan db:seed failed" }
+
+          $server = Start-Process -FilePath $phpExe `
+            -ArgumentList @("-c", "`"$phpIni`"", "-d", "`"extension_dir=$phpExt`"", "-S", "127.0.0.1:18199", "-t", "`"$testInstall\public`"", "`"$testInstall\router.php`"") `
+            -WorkingDirectory $testInstall `
+            -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput "$testData\server.out.log" `
+            -RedirectStandardError "$testData\server.err.log"
+
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              if ($server.HasExited) {
+                Get-Content "$testData\server.err.log" -ErrorAction SilentlyContinue
+                throw "Bundled PHP server exited prematurely with code $($server.ExitCode)"
+              }
+              try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:18199/login" -UseBasicParsing -TimeoutSec 2
+                if ($resp.StatusCode -eq 200) { $ready = $true; break }
+              } catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $ready) {
+              Get-Content "$testData\server.err.log" -ErrorAction SilentlyContinue
+              throw "Server did not respond with HTTP 200 on /login"
+            }
+
+            $kur = Invoke-WebRequest -Uri "http://127.0.0.1:18199/locales/kur/translation.json" -UseBasicParsing -TimeoutSec 5
+            if ($kur.StatusCode -ne 200) { throw "Kurdish locale failed: $($kur.StatusCode)" }
+            $null = $kur.Content | ConvertFrom-Json
+
+            $logo = Invoke-WebRequest -Uri "http://127.0.0.1:18199/logo.svg" -UseBasicParsing -TimeoutSec 5
+            if ($logo.StatusCode -ne 200) { throw "logo.svg failed: $($logo.StatusCode)" }
+
+            $manifest = Get-Content "$testInstall\public\build\manifest.json" | ConvertFrom-Json
+            $appJs = $manifest.'resources/js/app.tsx'.file
+            $jsResp = Invoke-WebRequest -Uri "http://127.0.0.1:18199/build/$appJs" -UseBasicParsing -TimeoutSec 5
+            if ($jsResp.StatusCode -ne 200) { throw "Built JS asset failed: /build/$appJs" }
+
+            Write-Host "ALL SMOKE TESTS PASSED!"
+          } finally {
+            if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+            Pop-Location
+            $env:PATH = $origPath
           }
 
       - name: Build single installer with Inno Setup
@@ -101,6 +255,15 @@ jobs:
             choco install innosetup -y --no-progress
           }
           & $iscc "windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
+
+      - name: Verify silent install succeeds
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "windows\dist\POS-Mini-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          $installedExe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
+          if (!(Test-Path $installedExe)) { throw "Installed POSMini.exe not found at $installedExe" }
+          Write-Host "Verified silent install at $installedExe"
 
       - name: Upload POS-Mini-Setup.exe
         uses: actions/upload-artifact@v4

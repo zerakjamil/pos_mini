@@ -4,7 +4,9 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace POSMiniLauncher
@@ -13,112 +15,268 @@ namespace POSMiniLauncher
     {
         private static Process phpProcess;
         private static string appUrl;
+        private static string baseDir;
         private static string dataDir;
+        private static string logsDir;
+        private static string phpExe;
+        private static string phpIni;
+        private static string phpExtDir;
+        private static string dbPath;
         private static Mutex mutex;
+        private static Icon appIcon;
+        private static readonly object logLock = new object();
+        private static readonly StringBuilder recentServerErrors = new StringBuilder();
 
         [STAThread]
         static void Main()
         {
-            bool createdNew;
-            mutex = new Mutex(true, "POSMini_SingleInstance_Mutex", out createdNew);
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
             dataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "POSMini"
             );
+            logsDir = Path.Combine(dataDir, "logs");
+
+            try
+            {
+                appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch
+            {
+                appIcon = SystemIcons.Application;
+            }
+
+            bool createdNew;
+            mutex = new Mutex(true, "POSMini_SingleInstance_Mutex_v2", out createdNew);
 
             if (!createdNew)
             {
                 string portFile = Path.Combine(dataDir, "current.url");
                 if (File.Exists(portFile))
                 {
-                    OpenAppWindow(File.ReadAllText(portFile).Trim());
+                    string existingUrl = File.ReadAllText(portFile).Trim();
+                    if (IsServerAlive(existingUrl, 2000))
+                    {
+                        OpenAppWindow(existingUrl);
+                        return;
+                    }
                 }
+                MessageBox.Show(
+                    "POS Mini is already starting or running in the system tray (bottom-right corner near the clock).",
+                    "POS Mini",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information
+                );
                 return;
             }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            Directory.CreateDirectory(logsDir);
+            Log("=== POS Mini launcher starting ===");
+            Log("BaseDir: " + baseDir);
+            Log("DataDir: " + dataDir);
 
-            try
+            using (var splash = new SplashForm(appIcon))
             {
-                PrepareDataDirectory(baseDir, dataDir);
-                string phpExe = Path.Combine(baseDir, "php", "php.exe");
-                if (!File.Exists(phpExe))
+                splash.Show();
+                Application.DoEvents();
+
+                string startupError = null;
+                var worker = Task.Run(() =>
                 {
-                    MessageBox.Show("PHP runtime missing: " + phpExe, "POS Mini", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
+                    try
+                    {
+                        splash.SetStatus("Preparing local database...");
+                        PrepareDirectories();
 
-                string dbPath = Path.Combine(dataDir, "database.sqlite");
-                EnsureDatabaseReady(phpExe, baseDir, dbPath);
+                        phpExe = Path.Combine(baseDir, "php", "php.exe");
+                        phpIni = Path.Combine(baseDir, "php", "php.ini");
+                        phpExtDir = Path.Combine(baseDir, "php", "ext");
 
-                int port = FindFreePort(18080);
-                appUrl = "http://127.0.0.1:" + port;
-                File.WriteAllText(Path.Combine(dataDir, "current.url"), appUrl);
+                        if (!File.Exists(phpExe))
+                        {
+                            throw new FileNotFoundException("Bundled PHP runtime is missing: " + phpExe);
+                        }
 
-                phpProcess = StartPhpServer(phpExe, baseDir, dbPath, port);
-                WaitForServer(appUrl, 20000);
-                OpenAppWindow(appUrl);
+                        EnsureDatabaseReady(splash);
 
-                var tray = new NotifyIcon();
-                tray.Icon = SystemIcons.Application;
-                tray.Text = "POS Mini";
-                tray.Visible = true;
+                        splash.SetStatus("Starting POS Mini engine...");
+                        int port = FindFreePort(18080);
+                        appUrl = "http://127.0.0.1:" + port;
+                        File.WriteAllText(Path.Combine(dataDir, "current.url"), appUrl);
 
-                var menu = new ContextMenuStrip();
-                menu.Items.Add("Open POS Mini", null, (s, e) => OpenAppWindow(appUrl));
-                menu.Items.Add("Open Data / Backup Folder", null, (s, e) => Process.Start("explorer.exe", dataDir));
-                menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("Exit", null, (s, e) =>
-                {
-                    tray.Visible = false;
-                    StopPhpServer();
-                    Application.Exit();
+                        phpProcess = StartPhpServer(port);
+                        WaitForServerOrFail(appUrl, 30000);
+                        Log("Server ready at " + appUrl);
+                    }
+                    catch (Exception ex)
+                    {
+                        startupError = ex.Message;
+                        Log("FATAL: " + ex);
+                        StopPhpServer();
+                    }
                 });
 
-                tray.ContextMenuStrip = menu;
-                tray.DoubleClick += (s, e) => OpenAppWindow(appUrl);
-
-                Application.ApplicationExit += (s, e) =>
+                while (!worker.IsCompleted)
                 {
-                    tray.Visible = false;
-                    StopPhpServer();
-                };
+                    Application.DoEvents();
+                    Thread.Sleep(50);
+                }
 
-                Application.Run();
+                splash.Close();
+
+                if (startupError != null)
+                {
+                    var result = MessageBox.Show(
+                        "POS Mini could not start.\n\n" + startupError +
+                        "\n\nLogs saved to:\n" + logsDir +
+                        "\n\nOpen logs folder now?",
+                        "POS Mini",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Error
+                    );
+                    if (result == DialogResult.Yes)
+                    {
+                        try { Process.Start("explorer.exe", logsDir); } catch { }
+                    }
+                    return;
+                }
             }
-            catch (Exception ex)
+
+            OpenAppWindow(appUrl);
+
+            var tray = new NotifyIcon();
+            tray.Icon = appIcon;
+            tray.Text = "POS Mini (Running)";
+            tray.Visible = true;
+
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open POS Mini", null, (s, e) => OpenAppWindow(appUrl));
+            menu.Items.Add("Open Data / Backup Folder", null, (s, e) =>
             {
+                try { Process.Start("explorer.exe", dataDir); } catch { }
+            });
+            menu.Items.Add("Open Logs Folder", null, (s, e) =>
+            {
+                try { Process.Start("explorer.exe", logsDir); } catch { }
+            });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit POS Mini", null, (s, e) =>
+            {
+                tray.Visible = false;
                 StopPhpServer();
-                MessageBox.Show("POS Mini failed to start:\n" + ex.Message, "POS Mini", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+                Application.Exit();
+            });
+
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += (s, e) => OpenAppWindow(appUrl);
+
+            Application.ApplicationExit += (s, e) =>
+            {
+                tray.Visible = false;
+                StopPhpServer();
+            };
+
+            Application.Run();
         }
 
-        private static void PrepareDataDirectory(string baseDir, string targetDataDir)
+        private static void PrepareDirectories()
         {
-            Directory.CreateDirectory(targetDataDir);
-            Directory.CreateDirectory(Path.Combine(targetDataDir, "storage", "app", "public"));
-            Directory.CreateDirectory(Path.Combine(targetDataDir, "storage", "framework", "cache", "data"));
-            Directory.CreateDirectory(Path.Combine(targetDataDir, "storage", "framework", "sessions"));
-            Directory.CreateDirectory(Path.Combine(targetDataDir, "storage", "framework", "views"));
-            Directory.CreateDirectory(Path.Combine(targetDataDir, "storage", "logs"));
+            Directory.CreateDirectory(dataDir);
+            Directory.CreateDirectory(logsDir);
+            Directory.CreateDirectory(Path.Combine(dataDir, "cache"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "window-profile"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "storage", "app", "public"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "storage", "framework", "cache", "data"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "storage", "framework", "sessions"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "storage", "framework", "views"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "storage", "logs"));
 
-            string dbPath = Path.Combine(targetDataDir, "database.sqlite");
+            dbPath = Path.Combine(dataDir, "database.sqlite");
             if (!File.Exists(dbPath))
             {
                 File.WriteAllBytes(dbPath, new byte[0]);
             }
         }
 
-        private static void EnsureDatabaseReady(string phpExe, string baseDir, string dbPath)
+        private static string BuildPhpPrefixArgs()
         {
-            RunArtisan(phpExe, baseDir, dbPath, "artisan migrate --force");
-            RunArtisan(phpExe, baseDir, dbPath, "artisan db:seed --force");
+            var sb = new StringBuilder();
+            if (File.Exists(phpIni))
+            {
+                sb.Append("-c \"").Append(phpIni).Append("\" ");
+            }
+            if (Directory.Exists(phpExtDir))
+            {
+                sb.Append("-d extension_dir=\"").Append(phpExtDir).Append("\" ");
+            }
+            return sb.ToString();
         }
 
-        private static void RunArtisan(string phpExe, string baseDir, string dbPath, string args)
+        private static void EnsureDatabaseReady(SplashForm splash)
         {
+            splash.SetStatus("Checking database schema...");
+            RunArtisan("artisan migrate --force", 60000);
+
+            splash.SetStatus("Initializing store account...");
+            RunArtisan("artisan db:seed --force", 60000);
+        }
+
+        private static void RunArtisan(string commandArgs, int timeoutMs)
+        {
+            string fullArgs = BuildPhpPrefixArgs() + commandArgs;
+            Log("RUN: " + phpExe + " " + fullArgs);
+
+            var psi = new ProcessStartInfo(phpExe, fullArgs)
+            {
+                WorkingDirectory = baseDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            InjectEnv(psi);
+
+            using (var proc = Process.Start(psi))
+            {
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+
+                if (!proc.WaitForExit(timeoutMs))
+                {
+                    try { proc.Kill(); } catch { }
+                    throw new TimeoutException("Database setup command timed out: " + commandArgs);
+                }
+
+                if (!string.IsNullOrWhiteSpace(stdout)) Log("STDOUT: " + stdout.Trim());
+                if (!string.IsNullOrWhiteSpace(stderr)) Log("STDERR: " + stderr.Trim());
+
+                if (proc.ExitCode != 0)
+                {
+                    string detail = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+                    if (detail.Length > 400) detail = detail.Substring(0, 400) + "...";
+                    throw new InvalidOperationException(
+                        "Setup step failed (exit code " + proc.ExitCode + "): " + commandArgs +
+                        (detail.Length > 0 ? "\n" + detail : "")
+                    );
+                }
+            }
+        }
+
+        private static Process StartPhpServer(int port)
+        {
+            string publicDir = Path.Combine(baseDir, "public");
+            string router = Path.Combine(baseDir, "router.php");
+            if (!File.Exists(router))
+            {
+                throw new FileNotFoundException("Router script missing: " + router);
+            }
+
+            string args = BuildPhpPrefixArgs() + string.Format("-S 127.0.0.1:{0} -t \"{1}\" \"{2}\"", port, publicDir, router);
+            Log("START SERVER: " + phpExe + " " + args);
+
             var psi = new ProcessStartInfo(phpExe, args)
             {
                 WorkingDirectory = baseDir,
@@ -127,38 +285,60 @@ namespace POSMiniLauncher
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            InjectEnv(psi, dbPath);
-            using (var proc = Process.Start(psi))
-            {
-                proc.WaitForExit(60000);
-            }
-        }
+            InjectEnv(psi);
 
-        private static Process StartPhpServer(string phpExe, string baseDir, string dbPath, int port)
-        {
-            string router = Path.Combine(baseDir, "vendor", "laravel", "framework", "src", "Illuminate", "Foundation", "resources", "server.php");
-            string publicDir = Path.Combine(baseDir, "public");
-            string args = string.Format("-S 127.0.0.1:{0} -t \"{1}\" \"{2}\"", port, publicDir, router);
-
-            var psi = new ProcessStartInfo(phpExe, args)
+            var proc = new Process();
+            proc.StartInfo = psi;
+            proc.EnableRaisingEvents = true;
+            proc.OutputDataReceived += (s, e) =>
             {
-                WorkingDirectory = baseDir,
-                CreateNoWindow = true,
-                UseShellExecute = false
+                if (!string.IsNullOrEmpty(e.Data)) AppendServerLog("OUT", e.Data);
             };
-            InjectEnv(psi, dbPath);
-            return Process.Start(psi);
+            proc.ErrorDataReceived += (s, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.Data))
+                {
+                    AppendServerLog("ERR", e.Data);
+                    lock (recentServerErrors)
+                    {
+                        if (recentServerErrors.Length < 1200)
+                        {
+                            recentServerErrors.AppendLine(e.Data);
+                        }
+                    }
+                }
+            };
+
+            if (!proc.Start())
+            {
+                throw new InvalidOperationException("Failed to launch bundled PHP engine.");
+            }
+
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            return proc;
         }
 
-        private static void InjectEnv(ProcessStartInfo psi, string dbPath)
+        private static void InjectEnv(ProcessStartInfo psi)
         {
+            psi.EnvironmentVariables.Remove("PHPRC");
+            psi.EnvironmentVariables.Remove("PHP_INI_SCAN_DIR");
+
             psi.EnvironmentVariables["DB_CONNECTION"] = "sqlite";
             psi.EnvironmentVariables["DB_DATABASE"] = dbPath;
             psi.EnvironmentVariables["LARAVEL_STORAGE_PATH"] = Path.Combine(dataDir, "storage");
+            psi.EnvironmentVariables["LARAVEL_CACHE_PATH"] = Path.Combine(dataDir, "cache");
+            psi.EnvironmentVariables["APP_PACKAGES_CACHE"] = Path.Combine(dataDir, "cache", "packages.php");
+            psi.EnvironmentVariables["APP_SERVICES_CACHE"] = Path.Combine(dataDir, "cache", "services.php");
+            psi.EnvironmentVariables["APP_CONFIG_CACHE"] = Path.Combine(dataDir, "cache", "config.php");
+            psi.EnvironmentVariables["APP_ROUTES_CACHE"] = Path.Combine(dataDir, "cache", "routes-v7.php");
+            psi.EnvironmentVariables["APP_EVENTS_CACHE"] = Path.Combine(dataDir, "cache", "events.php");
+            psi.EnvironmentVariables["VIEW_COMPILED_PATH"] = Path.Combine(dataDir, "storage", "framework", "views");
             psi.EnvironmentVariables["FORCE_HTTPS"] = "false";
             psi.EnvironmentVariables["APP_DEBUG"] = "false";
             psi.EnvironmentVariables["SESSION_DRIVER"] = "file";
             psi.EnvironmentVariables["CACHE_STORE"] = "file";
+            psi.EnvironmentVariables["LOG_CHANNEL"] = "single";
         }
 
         private static int FindFreePort(int startPort)
@@ -177,30 +357,74 @@ namespace POSMiniLauncher
             return startPort;
         }
 
-        private static void WaitForServer(string url, int timeoutMs)
+        private static bool IsServerAlive(string url, int timeoutMs)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url + "/login");
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.Proxy = null;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 500;
+                }
+            }
+            catch (WebException ex)
+            {
+                var httpResp = ex.Response as HttpWebResponse;
+                if (httpResp != null)
+                {
+                    int code = (int)httpResp.StatusCode;
+                    httpResp.Close();
+                    return code >= 200 && code < 500;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void WaitForServerOrFail(string url, int timeoutMs)
         {
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < timeoutMs)
             {
-                try
+                if (phpProcess == null || phpProcess.HasExited)
                 {
-                    var req = (HttpWebRequest)WebRequest.Create(url + "/login");
-                    req.Timeout = 1000;
-                    using (var resp = req.GetResponse())
-                    {
-                        return;
-                    }
+                    int code = phpProcess != null ? phpProcess.ExitCode : -1;
+                    string errText;
+                    lock (recentServerErrors) { errText = recentServerErrors.ToString().Trim(); }
+                    throw new InvalidOperationException(
+                        "The local POS engine exited unexpectedly (code " + code + ")." +
+                        (code == -1073741515 ? "\nMissing Windows Visual C++ Runtime DLL." : "") +
+                        (errText.Length > 0 ? "\n" + errText : "")
+                    );
                 }
-                catch (WebException ex)
+
+                if (IsServerAlive(url, 1500))
                 {
-                    if (ex.Response != null) return;
+                    return;
                 }
-                Thread.Sleep(250);
+
+                Thread.Sleep(200);
             }
+
+            string tail;
+            lock (recentServerErrors) { tail = recentServerErrors.ToString().Trim(); }
+            throw new TimeoutException(
+                "Timed out waiting for POS Mini engine to respond at " + url +
+                (tail.Length > 0 ? "\n" + tail : "")
+            );
         }
 
         private static void OpenAppWindow(string url)
         {
+            string profileDir = Path.Combine(dataDir, "window-profile");
+            Directory.CreateDirectory(profileDir);
+
             string[] candidates = new[]
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"),
@@ -213,10 +437,12 @@ namespace POSMiniLauncher
             {
                 if (File.Exists(browser))
                 {
-                    Process.Start(new ProcessStartInfo(browser, "--app=" + url + " --window-size=1366,800")
-                    {
-                        UseShellExecute = false
-                    });
+                    string args = string.Format(
+                        "--app=\"{0}\" --user-data-dir=\"{1}\" --no-first-run --no-default-browser-check --window-size=1366,820",
+                        url,
+                        profileDir
+                    );
+                    Process.Start(new ProcessStartInfo(browser, args) { UseShellExecute = false });
                     return;
                 }
             }
@@ -235,6 +461,102 @@ namespace POSMiniLauncher
                 }
             }
             catch { }
+        }
+
+        private static void Log(string msg)
+        {
+            lock (logLock)
+            {
+                try
+                {
+                    File.AppendAllText(
+                        Path.Combine(logsDir, "launcher.log"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + Environment.NewLine
+                    );
+                }
+                catch { }
+            }
+        }
+
+        private static void AppendServerLog(string stream, string line)
+        {
+            lock (logLock)
+            {
+                try
+                {
+                    File.AppendAllText(
+                        Path.Combine(logsDir, "php-server.log"),
+                        DateTime.Now.ToString("HH:mm:ss") + " [" + stream + "] " + line + Environment.NewLine
+                    );
+                }
+                catch { }
+            }
+        }
+    }
+
+    internal class SplashForm : Form
+    {
+        private readonly Label statusLabel;
+
+        public SplashForm(Icon icon)
+        {
+            Text = "POS Mini";
+            Icon = icon;
+            Width = 360;
+            Height = 140;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ControlBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.White;
+
+            var pic = new PictureBox
+            {
+                Image = icon.ToBitmap(),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Left = 24,
+                Top = 34,
+                Width = 48,
+                Height = 48
+            };
+
+            var title = new Label
+            {
+                Text = "POS Mini",
+                Font = new Font("Segoe UI", 14, FontStyle.Bold),
+                ForeColor = Color.FromArgb(29, 78, 216),
+                Left = 86,
+                Top = 32,
+                Width = 240,
+                Height = 28
+            };
+
+            statusLabel = new Label
+            {
+                Text = "Starting...",
+                Font = new Font("Segoe UI", 9, FontStyle.Regular),
+                ForeColor = Color.FromArgb(75, 85, 99),
+                Left = 86,
+                Top = 62,
+                Width = 240,
+                Height = 24
+            };
+
+            Controls.Add(pic);
+            Controls.Add(title);
+            Controls.Add(statusLabel);
+        }
+
+        public void SetStatus(string text)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action<string>(SetStatus), text); } catch { }
+                return;
+            }
+            statusLabel.Text = text;
         }
     }
 }
