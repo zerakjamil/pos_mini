@@ -1,0 +1,278 @@
+name: Verify Published Windows EXE (Real E2E)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to download and verify'
+        required: true
+        default: 'v1.0.2'
+
+jobs:
+  verify-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Setup Node.js for Playwright browser checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download exact published POS-Mini-Setup.exe
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          $url = "https://github.com/zerakjamil/pos_mini/releases/download/$tag/POS-Mini-Setup.exe"
+          Write-Host "Downloading $url"
+          Invoke-WebRequest -Uri $url -OutFile "POS-Mini-Setup.exe"
+          Get-Item "POS-Mini-Setup.exe" | Select-Object Name, Length
+
+      - name: Install POS-Mini-Setup.exe silently (clean user install)
+        shell: pwsh
+        run: |
+          Remove-Item "$env:LOCALAPPDATA\Programs\POS Mini" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\POSMini" -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\POS-Mini-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Installer exited with code $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
+          if (!(Test-Path $exe)) { throw "POSMini.exe missing at $exe" }
+          Write-Host "Installed cleanly to $exe"
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\POS Mini" | Select-Object Name
+
+      - name: Launch REAL POSMini.exe with NO PHP/Node on PATH and wait for ready
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
+          $dataDir = "$env:LOCALAPPDATA\POSMini"
+          $origPath = $env:PATH
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          Remove-Item Env:PHPRC -ErrorAction SilentlyContinue
+          Remove-Item Env:PHP_INI_SCAN_DIR -ErrorAction SilentlyContinue
+
+          $launcher = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru
+          $env:PATH = $origPath
+
+          $ready = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            if ($launcher.HasExited) {
+              Get-Content "$dataDir\logs\launcher.log" -ErrorAction SilentlyContinue
+              Get-Content "$dataDir\logs\php-server.log" -ErrorAction SilentlyContinue
+              throw "POSMini.exe exited prematurely with code $($launcher.ExitCode)"
+            }
+            $logPath = "$dataDir\logs\launcher.log"
+            if (Test-Path $logPath) {
+              $txt = Get-Content $logPath -Raw
+              if ($txt -match "Server ready at (http://127\.0\.0\.1:\d+)") {
+                $url = $Matches[1]
+                "APP_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+                "LAUNCHER_PID=$($launcher.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+                Write-Host "REAL POSMini.exe IS LIVE AT $url (PID $($launcher.Id))"
+                $ready = $true
+                break
+              }
+              if ($txt -match "FATAL:") {
+                Write-Host $txt
+                throw "POSMini.exe reported FATAL error in launcher.log"
+              }
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ready) {
+            Get-Content "$dataDir\logs\launcher.log" -ErrorAction SilentlyContinue
+            Get-Content "$dataDir\logs\php-server.log" -ErrorAction SilentlyContinue
+            throw "POSMini.exe did not become ready within 90s"
+          }
+
+          # Give Edge app window a moment then verify HTTP response directly
+          $r = Invoke-WebRequest -Uri "$url/login" -UseBasicParsing -TimeoutSec 10
+          if ($r.StatusCode -ne 200) { throw "GET /login returned $($r.StatusCode)" }
+          Write-Host "Direct HTTP GET /login -> 200 OK"
+
+      - name: Run full Playwright browser E2E against live POSMini.exe (EN + Kurdish RTL + Cards + Profit)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "e2e-artifacts" | Out-Null
+          npm install --no-save playwright-core
+          @'
+          const { chromium } = require('playwright-core');
+          const fs = require('fs');
+          const path = require('path');
+
+          (async () => {
+            const baseUrl = process.env.APP_URL;
+            const outDir = path.resolve('e2e-artifacts');
+            const edgePath = [
+              'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+              'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+            ].find((p) => fs.existsSync(p));
+            if (!edgePath) throw new Error('Edge executable not found');
+
+            const browser = await chromium.launch({ executablePath: edgePath, headless: true });
+            const context = await browser.newContext({ viewport: { width: 1366, height: 820 } });
+            const page = await context.newPage();
+
+            const consoleErrors = [];
+            const failedRequests = [];
+            page.on('console', (msg) => {
+              if (msg.type() === 'error') {
+                const txt = msg.text();
+                if (!txt.includes('fonts.bunny.net')) consoleErrors.push(txt);
+              }
+            });
+            page.on('pageerror', (err) => consoleErrors.push(String(err)));
+            page.on('response', (res) => {
+              if (res.status() >= 400 && !res.url().includes('fonts.bunny.net')) {
+                failedRequests.push(`${res.status()} ${res.url()}`);
+              }
+            });
+
+            // 1. Login page
+            await page.goto(baseUrl + '/login', { waitUntil: 'networkidle' });
+            await page.screenshot({ path: path.join(outDir, '01-login.png'), fullPage: true });
+
+            // 2. Sign in as default admin
+            await page.fill('input[type="email"]', 'admin@pos.local');
+            await page.fill('input[type="password"]', 'admin123');
+            await Promise.all([
+              page.waitForURL((u) => u.pathname.includes('/dashboard'), { timeout: 20000 }),
+              page.click('button[type="submit"]'),
+            ]);
+            await page.waitForLoadState('networkidle');
+            await page.waitForTimeout(800);
+            await page.screenshot({ path: path.join(outDir, '02-dashboard-en.png'), fullPage: true });
+
+            // 3. Visit every core route & assert zero 500s / errors
+            const routes = [
+              ['/cashier', '03-main-cashier.png'],
+              ['/products', null],
+              ['/sales', null],
+              ['/cards', '04-cards-inventory.png'],
+              ['/cards/cashier', '05-cards-cashier.png'],
+              ['/cards/sales', null],
+              ['/cards/debts', '06-cards-debts.png'],
+              ['/debtors', '07-debtors.png'],
+              ['/debts', null],
+              ['/reports', '08-reports.png'],
+              ['/settings/store', '09-store-settings.png'],
+            ];
+
+            for (const [route, shot] of routes) {
+              const res = await page.goto(baseUrl + route, { waitUntil: 'networkidle' });
+              if (!res || res.status() !== 200) {
+                throw new Error(`Route ${route} returned status ${res && res.status()}`);
+              }
+              await page.waitForTimeout(500);
+              const bodyText = await page.evaluate(() => document.body.innerText.trim());
+              if (bodyText.length < 10) throw new Error(`Route ${route} rendered empty page`);
+              if (shot) {
+                await page.screenshot({ path: path.join(outDir, shot), fullPage: true });
+              }
+              console.log(`OK ${route} (${res.status()})`);
+            }
+
+            // 4. Add a Korek card in Card Store UI and verify it appears
+            await page.goto(baseUrl + '/cards', { waitUntil: 'networkidle' });
+            await page.waitForTimeout(400);
+            await page.getByRole('button', { name: /add card/i }).first().click();
+            await page.waitForTimeout(400);
+            await page.fill('input[placeholder*="Korek"]', 'Korek 5000 E2E');
+            const numInputs = page.locator('.ant-modal input[role="spinbutton"]');
+            await numInputs.nth(0).fill('4800');
+            await numInputs.nth(1).fill('5250');
+            await numInputs.nth(2).fill('10');
+            await page.locator('.ant-modal-footer .ant-btn-primary').click();
+            await page.waitForTimeout(1500);
+            const cardsText = await page.evaluate(() => document.body.innerText);
+            if (!cardsText.includes('Korek 5000 E2E')) {
+              await page.screenshot({ path: path.join(outDir, 'err-card-add.png'), fullPage: true });
+              throw new Error('Added Korek card did not appear in table');
+            }
+            console.log('OK Card creation verified in UI');
+
+            // 5. Switch to Kurdish RTL & capture screenshot
+            await page.goto(baseUrl + '/dashboard', { waitUntil: 'networkidle' });
+            await page.evaluate(() => {
+              localStorage.setItem('i18nextLng', 'kur');
+            });
+            await page.reload({ waitUntil: 'networkidle' });
+            await page.waitForTimeout(1000);
+            const dir = await page.evaluate(() => document.documentElement.dir);
+            if (dir !== 'rtl') throw new Error(`Expected dir=rtl for Kurdish, got ${dir}`);
+            await page.screenshot({ path: path.join(outDir, '10-dashboard-kur-rtl.png'), fullPage: true });
+            console.log('OK Kurdish RTL verified (dir=rtl)');
+
+            // 6. Verify Kurdish Card Store page screenshot
+            await page.goto(baseUrl + '/cards', { waitUntil: 'networkidle' });
+            await page.waitForTimeout(800);
+            await page.screenshot({ path: path.join(outDir, '11-cards-kur-rtl.png'), fullPage: true });
+
+            await browser.close();
+
+            if (failedRequests.length > 0) {
+              console.error('FAILED REQUESTS:', failedRequests);
+              throw new Error(`Failed HTTP requests: ${failedRequests.join('; ')}`);
+            }
+            if (consoleErrors.length > 0) {
+              console.error('CONSOLE ERRORS:', consoleErrors);
+              throw new Error(`Console errors detected: ${consoleErrors.join('; ')}`);
+            }
+            console.log('ALL LIVE E2E BROWSER CHECKS PASSED!');
+          })().catch((e) => {
+            console.error(e);
+            process.exit(1);
+          });
+          '@ | Set-Content -Path "run-e2e.js" -Encoding UTF8
+          node run-e2e.js
+
+      - name: Test restart persistence (stop POSMini.exe, relaunch, confirm Korek card persists)
+        shell: pwsh
+        run: |
+          Stop-Process -Id $env:LAUNCHER_PID -Force -ErrorAction SilentlyContinue
+          Get-Process php -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
+          $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
+          $dataDir = "$env:LOCALAPPDATA\POSMini"
+          Remove-Item "$dataDir\logs\launcher.log" -Force -ErrorAction SilentlyContinue
+
+          $origPath = $env:PATH
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          $launcher2 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru
+          $env:PATH = $origPath
+
+          $url2 = $null
+          for ($i = 0; $i -lt 60; $i++) {
+            if (Test-Path "$dataDir\logs\launcher.log") {
+              $txt = Get-Content "$dataDir\logs\launcher.log" -Raw
+              if ($txt -match "Server ready at (http://127\.0\.0\.1:\d+)") { $url2 = $Matches[1]; break }
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $url2) { throw "POSMini.exe failed on second launch (restart)" }
+
+          # Check DB directly persisted the card using bundled PHP
+          $php = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.exe"
+          $ini = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.ini"
+          $ext = "$env:LOCALAPPDATA\Programs\POS Mini\php\ext"
+          $db = "$dataDir\database.sqlite"
+          $count = & $php -c $ini -d "extension_dir=$ext" -r "`$pdo=new PDO('sqlite:$($db -replace '\\','/')'); echo `$pdo->query(\"SELECT COUNT(*) FROM cards WHERE name='Korek 5000 E2E'\")->fetchColumn();"
+          if ($count -ne "1") { throw "Persistence check failed: expected 1 card row after restart, got '$count'" }
+          Write-Host "OK Restart persistence verified! Card persisted in SQLite across restart at $url2"
+
+          Stop-Process -Id $launcher2.Id -Force -ErrorAction SilentlyContinue
+          Get-Process php -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+      - name: Copy logs & upload screenshots/logs artifact
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "e2e-artifacts\logs" | Out-Null
+          Copy-Item "$env:LOCALAPPDATA\POSMini\logs\*" "e2e-artifacts\logs\" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\POSMini\storage\logs\*" "e2e-artifacts\logs\" -Force -ErrorAction SilentlyContinue
+
+      - name: Upload E2E screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e-verification
+          path: e2e-artifacts/
