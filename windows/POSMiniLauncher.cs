@@ -327,12 +327,6 @@ namespace POSMiniLauncher
             psi.EnvironmentVariables["DB_CONNECTION"] = "sqlite";
             psi.EnvironmentVariables["DB_DATABASE"] = dbPath;
             psi.EnvironmentVariables["LARAVEL_STORAGE_PATH"] = Path.Combine(dataDir, "storage");
-            psi.EnvironmentVariables["LARAVEL_CACHE_PATH"] = Path.Combine(dataDir, "cache");
-            psi.EnvironmentVariables["APP_PACKAGES_CACHE"] = Path.Combine(dataDir, "cache", "packages.php");
-            psi.EnvironmentVariables["APP_SERVICES_CACHE"] = Path.Combine(dataDir, "cache", "services.php");
-            psi.EnvironmentVariables["APP_CONFIG_CACHE"] = Path.Combine(dataDir, "cache", "config.php");
-            psi.EnvironmentVariables["APP_ROUTES_CACHE"] = Path.Combine(dataDir, "cache", "routes-v7.php");
-            psi.EnvironmentVariables["APP_EVENTS_CACHE"] = Path.Combine(dataDir, "cache", "events.php");
             psi.EnvironmentVariables["VIEW_COMPILED_PATH"] = Path.Combine(dataDir, "storage", "framework", "views");
             psi.EnvironmentVariables["FORCE_HTTPS"] = "false";
             psi.EnvironmentVariables["APP_DEBUG"] = "false";
