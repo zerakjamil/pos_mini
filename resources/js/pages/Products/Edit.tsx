@@ -95,18 +95,13 @@ import React from 'react';
 
         return (
             <AppLayout breadcrumbs={breadcrumbs}>
-                <div className="edit-product-page">
-                    <div className="mb-6">
-                        <h1 className="text-2xl font-bold">{t('products.edit.pageTitle')}</h1>
-                    </div>
-                    <div className="bg-white p-6 rounded-lg shadow">
-                        <ProductForm
-                            editMode={true}
-                            categories={categories}
-                            initialData={formattedProduct}
-                            method="put" // Add method prop for HTTP PUT
-                        />
-                    </div>
+                <div className="p-4">
+                    <ProductForm
+                        editMode={true}
+                        categories={categories}
+                        initialData={formattedProduct}
+                        method="put"
+                    />
                 </div>
             </AppLayout>
         );

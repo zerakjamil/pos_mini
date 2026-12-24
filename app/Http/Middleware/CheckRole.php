@@ -20,7 +20,11 @@ class CheckRole
                 return response()->json(['error' => 'Unauthorized'], 403);
             }
 
-            return redirect()->route('dashboard')->with('error', 'You do not have permission to access this page.');
+            if ($request->user() && $request->user()->isCashier()) {
+                return redirect()->route('cashier')->with('error', 'You do not have permission to access this page.');
+            }
+
+            return redirect()->route('login')->with('error', 'You do not have permission to access this page.');
         }
 
         return $next($request);

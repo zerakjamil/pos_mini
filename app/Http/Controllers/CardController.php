@@ -179,12 +179,28 @@ class CardController extends Controller
 
     public function cashier(): Response
     {
-        $cards = Card::query()
+        $user = auth()->user();
+        $isSupervisor = $user && $user->isSupervisor();
+
+        $cardsQuery = Card::query()
             ->where('is_active', true)
             ->orderBy('provider')
             ->orderBy('denomination')
             ->orderBy('name')
             ->get();
+
+        $cards = $cardsQuery->map(function (Card $card) use ($isSupervisor) {
+            return [
+                'id' => $card->id,
+                'provider' => $card->provider,
+                'name' => $card->name,
+                'sell_price' => (float) $card->sell_price,
+                'cost_price' => $isSupervisor ? (float) $card->cost_price : null,
+                'unit_profit' => $isSupervisor ? (float) $card->unit_profit : null,
+                'stock' => (int) $card->stock,
+                'reorder_level' => (int) $card->reorder_level,
+            ];
+        })->values();
 
         $debtors = Debtor::query()
             ->withSum(['debts as card_balance' => fn ($q) => $q->where('store_type', 'cards')], 'balance')
@@ -197,12 +213,33 @@ class CardController extends Controller
                 'card_balance' => (float) ($d->card_balance ?? 0),
             ]);
 
-        $recentCardSales = CardSale::with(['items', 'debtor:id,name'])
-            ->latest()
-            ->take(10)
-            ->get();
+        $recentQuery = CardSale::with(['items', 'debtor:id,name'])->latest();
+        if (!$isSupervisor) {
+            $recentQuery->where('user_id', $user->id);
+        }
+        $recentCardSales = $recentQuery->take(10)->get()->map(function (CardSale $s) use ($isSupervisor) {
+            return [
+                'id' => $s->id,
+                'transaction_number' => $s->transaction_number,
+                'total_amount' => (float) $s->total_amount,
+                'total_profit' => $isSupervisor ? (float) $s->total_profit : null,
+                'payment_status' => $s->payment_status,
+                'customer_name' => $s->customer_name,
+                'created_at' => $s->created_at,
+                'items' => $s->items->map(fn ($i) => [
+                    'card_name' => $i->card_name,
+                    'quantity' => (int) $i->quantity,
+                    'sell_price' => (float) $i->sell_price,
+                    'subtotal' => (float) $i->subtotal,
+                ])->values(),
+            ];
+        });
 
-        $todayStats = CardSale::whereDate('created_at', today())
+        $todayQuery = CardSale::whereDate('created_at', today());
+        if (!$isSupervisor) {
+            $todayQuery->where('user_id', $user->id);
+        }
+        $todayStats = $todayQuery
             ->selectRaw('COUNT(*) as sales_count, COALESCE(SUM(total_amount), 0) as revenue, COALESCE(SUM(total_cost), 0) as cost, COALESCE(SUM(total_profit), 0) as profit')
             ->first();
 
@@ -210,12 +247,13 @@ class CardController extends Controller
             'cards' => $cards,
             'debtors' => $debtors,
             'recentSales' => $recentCardSales,
+            'canViewProfit' => $isSupervisor,
             'todayStats' => [
                 'sales_count' => (int) ($todayStats->sales_count ?? 0),
                 'revenue' => (float) ($todayStats->revenue ?? 0),
-                'cost' => (float) ($todayStats->cost ?? 0),
-                'profit' => (float) ($todayStats->profit ?? 0),
-                'outstanding_debt' => (float) Debt::cardStore()->sum('balance'),
+                'cost' => $isSupervisor ? (float) ($todayStats->cost ?? 0) : null,
+                'profit' => $isSupervisor ? (float) ($todayStats->profit ?? 0) : null,
+                'outstanding_debt' => $isSupervisor ? (float) Debt::cardStore()->sum('balance') : null,
             ],
         ]);
     }

@@ -1,5 +1,5 @@
 #define AppName "POS Mini"
-#define AppVersion "1.0.2"
+#define AppVersion "1.1.0"
 #define AppExe "POSMini.exe"
 
 [Setup]
@@ -7,6 +7,7 @@ AppId={{8D6B9E10-7A3F-4B18-9F5B-1E4E7F22C001}
 AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\POS Mini
+UsePreviousAppDir=yes
 DefaultGroupName={#AppName}
 OutputDir=dist
 OutputBaseFilename=POS-Mini-Setup
@@ -16,7 +17,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
-CloseApplications=yes
+CloseApplications=force
 DisableProgramGroupPage=yes
 
 [Languages]
@@ -40,4 +41,16 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 function NeedsVCRedist: Boolean;
 begin
   Result := not FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Gracefully stop running POS Mini & bundled PHP before replacing files so in-place upgrades never hit locked DLLs.
+  // User data lives separately in %LOCALAPPDATA%\POSMini and is NEVER touched by the installer.
+  Exec('taskkill.exe', '/F /IM POSMini.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('taskkill.exe', '/F /IM php.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
 end;

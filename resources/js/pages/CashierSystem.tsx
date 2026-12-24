@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import { Page, PageProps } from '@inertiajs/core';
-import { Card, Col, message, Row } from 'antd';
+import { Button, Card, Col, message, Row } from 'antd';
 import { useRtl } from '@/contexts/RtlContext';
 import AppLayout from '@/layouts/app-layout';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +35,7 @@ const CashierSystem: React.FC = () => {
     const debtors = (pageProps.debtors || []) as DebtorType[];
     const flash = pageProps.flash;
     const storeInfo = pageProps.storeInfo;
+    const isSupervisor = pageProps.auth?.user?.role === 'supervisor';
 
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
     const [total, setTotal] = useState<number>(0);
@@ -53,11 +54,45 @@ const CashierSystem: React.FC = () => {
         if (flash?.success) {
             message.success(flash.success);
             if (flash.transaction_number) {
-                printReceiptByTransactionNumber(flash.transaction_number, {
+                const txNum = flash.transaction_number;
+                const receiptOpts = {
                     storeName: storeInfo?.name,
                     storePhone: storeInfo?.phone,
                     storeAddress: storeInfo?.address,
+                    paperWidth: storeInfo?.receiptPaperWidth || '80mm',
+                    receiptMinAmount: storeInfo?.receiptMinAmount ?? 5000,
                     isRtl,
+                };
+                printReceiptByTransactionNumber(txNum, {
+                    ...receiptOpts,
+                    onSkipped: () => {
+                        const key = `receipt-skip-${txNum}`;
+                        message.info({
+                            key,
+                            duration: 7,
+                            content: (
+                                <span className="inline-flex items-center gap-2">
+                                    <span>
+                                        {t('receipt.skippedUnderLimit', {
+                                            limit: Number(storeInfo?.receiptMinAmount ?? 5000).toLocaleString(),
+                                            defaultValue: 'Receipt not auto-printed (under {{limit}} IQD).',
+                                        })}
+                                    </span>
+                                    <Button
+                                        size="small"
+                                        type="link"
+                                        style={{ padding: 0, height: 'auto' }}
+                                        onClick={() => {
+                                            message.destroy(key);
+                                            printReceiptByTransactionNumber(txNum, { ...receiptOpts, force: true });
+                                        }}
+                                    >
+                                        {t('receipt.printNow', 'Print Receipt')}
+                                    </Button>
+                                </span>
+                            ),
+                        });
+                    },
                 });
             }
             setCartItems([]);
@@ -191,10 +226,12 @@ const CashierSystem: React.FC = () => {
         );
     };
 
-    const breadcrumbs = [
-        { title: t('dashboard.title'), href: route('dashboard') },
-        { title: t('cashier.title'), href: route('cashier') },
-    ];
+    const breadcrumbs = isSupervisor
+        ? [
+              { title: t('dashboard.title'), href: route('dashboard') },
+              { title: t('cashier.title'), href: route('cashier') },
+          ]
+        : [{ title: t('cashier.title'), href: route('cashier') }];
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>

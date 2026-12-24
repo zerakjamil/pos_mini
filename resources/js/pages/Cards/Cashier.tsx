@@ -1,6 +1,6 @@
 import { useRtl } from '@/contexts/RtlContext';
 import AppLayout from '@/layouts/app-layout';
-import { printThermalReceipt } from '@/utils/receipt-printer';
+import { printThermalReceipt, shouldAutoPrintReceipt } from '@/utils/receipt-printer';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     Button,
@@ -33,9 +33,9 @@ interface CardItem {
     id: number;
     provider: string;
     name: string;
-    cost_price: number;
+    cost_price: number | null;
     sell_price: number;
-    unit_profit: number;
+    unit_profit: number | null;
     stock: number;
     reorder_level: number;
 }
@@ -62,7 +62,7 @@ interface RecentSale {
     id: number;
     transaction_number: string;
     total_amount: number;
-    total_profit: number;
+    total_profit: number | null;
     payment_status: string;
     customer_name: string | null;
     created_at: string;
@@ -73,19 +73,20 @@ interface Props {
     cards: CardItem[];
     debtors: DebtorOption[];
     recentSales: RecentSale[];
+    canViewProfit?: boolean;
     todayStats: {
         sales_count: number;
         revenue: number;
-        cost: number;
-        profit: number;
-        outstanding_debt: number;
+        cost: number | null;
+        profit: number | null;
+        outstanding_debt: number | null;
     };
 }
 
-export default function CardsCashier({ cards, debtors, recentSales, todayStats }: Props) {
+export default function CardsCashier({ cards, debtors, recentSales, canViewProfit = false, todayStats }: Props) {
     const { t } = useTranslation();
     const { isRtl } = useRtl();
-    const { flash, storeInfo } = usePage().props as any;
+    const { flash, storeInfo, auth } = usePage().props as any;
 
     const [selectedProvider, setSelectedProvider] = useState<string>('all');
     const [search, setSearch] = useState('');
@@ -157,7 +158,7 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                     card_id: card.id,
                     provider: card.provider,
                     name: card.name,
-                    cost_price: card.cost_price,
+                    cost_price: Number(card.cost_price ?? 0),
                     sell_price: card.sell_price,
                     stock: card.stock,
                     quantity: 1,
@@ -222,20 +223,55 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                 onSuccess: (page) => {
                     const tx = (page.props as any)?.flash?.card_transaction_number;
                     if (tx) {
-                        printThermalReceipt({
+                        const receiptPayload = {
                             storeName: storeInfo?.name,
                             storePhone: storeInfo?.phone,
                             storeAddress: storeInfo?.address,
                             ledgerLabel: isRtl ? 'فرۆشگای کارت' : 'Card Store',
                             transactionNumber: tx,
+                            cashierName: auth?.user?.name || undefined,
                             customerName: snapshotCustomer,
+                            paymentStatus: paymentType === 'cash' ? 'paid' : paymentType,
                             items: snapshotItems,
                             total: snapshotTotal,
                             amountPaid: snapshotPaid,
                             change: snapshotChange,
                             remainingDebt: snapshotDebt,
+                            paperWidth: (storeInfo?.receiptPaperWidth || '80mm') as '58mm' | '80mm',
                             isRtl,
-                        });
+                            autoPrint: true,
+                        };
+                        const minLimit = storeInfo?.receiptMinAmount ?? 5000;
+                        if (shouldAutoPrintReceipt(snapshotTotal, minLimit)) {
+                            printThermalReceipt(receiptPayload);
+                        } else {
+                            const key = `card-receipt-${tx}`;
+                            message.info({
+                                key,
+                                duration: 7,
+                                content: (
+                                    <span className="inline-flex items-center gap-2">
+                                        <span>
+                                            {t('receipt.skippedUnderLimit', {
+                                                limit: Number(minLimit).toLocaleString(),
+                                                defaultValue: 'Receipt not auto-printed (under {{limit}} IQD).',
+                                            })}
+                                        </span>
+                                        <Button
+                                            size="small"
+                                            type="link"
+                                            style={{ padding: 0, height: 'auto' }}
+                                            onClick={() => {
+                                                message.destroy(key);
+                                                printThermalReceipt(receiptPayload);
+                                            }}
+                                        >
+                                            {t('receipt.printNow', 'Print Receipt')}
+                                        </Button>
+                                    </span>
+                                ),
+                            });
+                        }
                     }
                     setCart([]);
                     setNotes('');
@@ -276,11 +312,18 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
 
     return (
         <AppLayout
-            breadcrumbs={[
-                { title: t('dashboard.title'), href: route('dashboard') },
-                { title: t('cards.title', 'Card Store'), href: route('cards.index') },
-                { title: t('cards.nav.cashier', 'Card Cashier'), href: route('cards.cashier') },
-            ]}
+            breadcrumbs={
+                canViewProfit
+                    ? [
+                          { title: t('dashboard.title'), href: route('dashboard') },
+                          { title: t('cards.title', 'Card Store'), href: route('cards.index') },
+                          { title: t('cards.nav.cashier', 'Card Cashier'), href: route('cards.cashier') },
+                      ]
+                    : [
+                          { title: t('cashier.title'), href: route('cashier') },
+                          { title: t('cards.nav.cashier', 'Card Cashier'), href: route('cards.cashier') },
+                      ]
+            }
         >
             <Head title={t('cards.nav.cashier', 'Card Cashier')} />
 
@@ -294,18 +337,20 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                             {t('cards.cashierSubtitle', 'Separate pocket-money sales & card credit ledger.')}
                         </Text>
                     </div>
-                    <Space wrap>
-                        <Link href={route('cards.index')}>
-                            <Button icon={<CreditCard size={15} />}>{t('cards.nav.inventory', 'Cards Stock')}</Button>
-                        </Link>
-                        <Link href={route('cards.debts')}>
-                            <Button>{t('cards.nav.debts', 'Card Debts')}</Button>
-                        </Link>
-                    </Space>
+                    {canViewProfit && (
+                        <Space wrap>
+                            <Link href={route('cards.index')}>
+                                <Button icon={<CreditCard size={15} />}>{t('cards.nav.inventory', 'Cards Stock')}</Button>
+                            </Link>
+                            <Link href={route('cards.debts')}>
+                                <Button>{t('cards.nav.debts', 'Card Debts')}</Button>
+                            </Link>
+                        </Space>
+                    )}
                 </div>
 
                 <Row gutter={[12, 12]}>
-                    <Col xs={12} md={6}>
+                    <Col xs={12} md={canViewProfit ? 6 : 12}>
                         <Card size="small">
                             <Statistic
                                 title={t('cards.todaySales', "Today's Card Sales")}
@@ -315,18 +360,20 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                             />
                         </Card>
                     </Col>
-                    <Col xs={12} md={6}>
-                        <Card size="small">
-                            <Statistic
-                                title={t('cards.todayProfit', "Today's Card Profit")}
-                                value={todayStats.profit}
-                                precision={0}
-                                suffix={t('common.currency')}
-                                valueStyle={{ color: '#047857' }}
-                            />
-                        </Card>
-                    </Col>
-                    <Col xs={12} md={6}>
+                    {canViewProfit && (
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.todayProfit', "Today's Card Profit")}
+                                    value={todayStats.profit ?? 0}
+                                    precision={0}
+                                    suffix={t('common.currency')}
+                                    valueStyle={{ color: '#047857' }}
+                                />
+                            </Card>
+                        </Col>
+                    )}
+                    <Col xs={12} md={canViewProfit ? 6 : 12}>
                         <Card size="small">
                             <Statistic
                                 title={t('cards.todayCount', 'Card Transactions')}
@@ -334,17 +381,19 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                             />
                         </Card>
                     </Col>
-                    <Col xs={12} md={6}>
-                        <Card size="small">
-                            <Statistic
-                                title={t('cards.summary.outstandingDebt', 'Card Debts Owed')}
-                                value={todayStats.outstanding_debt}
-                                precision={0}
-                                suffix={t('common.currency')}
-                                valueStyle={{ color: todayStats.outstanding_debt > 0 ? '#b91c1c' : '#047857' }}
-                            />
-                        </Card>
-                    </Col>
+                    {canViewProfit && (
+                        <Col xs={12} md={6}>
+                            <Card size="small">
+                                <Statistic
+                                    title={t('cards.summary.outstandingDebt', 'Card Debts Owed')}
+                                    value={todayStats.outstanding_debt ?? 0}
+                                    precision={0}
+                                    suffix={t('common.currency')}
+                                    valueStyle={{ color: (todayStats.outstanding_debt ?? 0) > 0 ? '#b91c1c' : '#047857' }}
+                                />
+                            </Card>
+                        </Col>
+                    )}
                 </Row>
 
                 <Row gutter={[16, 16]}>
@@ -383,9 +432,11 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
 
                             {visibleCards.length === 0 ? (
                                 <Empty description={t('cards.empty', 'No cards yet.')}>
-                                    <Link href={route('cards.index')}>
-                                        <Button type="primary">{t('cards.addCard', 'Add Card')}</Button>
-                                    </Link>
+                                    {canViewProfit && (
+                                        <Link href={route('cards.index')}>
+                                            <Button type="primary">{t('cards.addCard', 'Add Card')}</Button>
+                                        </Link>
+                                    )}
                                 </Empty>
                             ) : (
                                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -418,9 +469,11 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                                                 <div className="mt-1 text-sm font-medium tabular-nums">
                                                     {formatIqd(card.sell_price)}
                                                 </div>
-                                                <div className="text-xs text-emerald-700 tabular-nums">
-                                                    +{formatIqd(card.unit_profit)} {t('cards.profitShort', 'profit')}
-                                                </div>
+                                                {canViewProfit && card.unit_profit !== null && (
+                                                    <div className="text-xs text-emerald-700 tabular-nums dark:text-emerald-400">
+                                                        +{formatIqd(card.unit_profit)} {t('cards.profitShort', 'profit')}
+                                                    </div>
+                                                )}
                                             </button>
                                         );
                                     })}
@@ -449,9 +502,11 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                                             <div className="flex items-center justify-between gap-2">
                                                 <div>
                                                     <div className="font-medium">{item.name}</div>
-                                                    <div className="text-xs text-emerald-700 tabular-nums">
-                                                        {t('cards.profitShort', 'profit')}: {formatIqd((item.sell_price - item.cost_price) * item.quantity)}
-                                                    </div>
+                                                    {canViewProfit && (
+                                                        <div className="text-xs text-emerald-700 tabular-nums dark:text-emerald-400">
+                                                            {t('cards.profitShort', 'profit')}: {formatIqd((item.sell_price - item.cost_price) * item.quantity)}
+                                                        </div>
+                                                    )}
                                                 </div>
                                                 <Button
                                                     size="small"
@@ -502,14 +557,18 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                                             <span>{t('cashier.summary.total')}</span>
                                             <strong className="text-base">{formatIqd(totalRevenue)}</strong>
                                         </div>
-                                        <div className="flex justify-between text-xs text-gray-500 tabular-nums">
-                                            <span>{t('cards.fields.costPrice', 'Actual Cost')}</span>
-                                            <span>{formatIqd(totalCost)}</span>
-                                        </div>
-                                        <div className="flex justify-between text-xs font-semibold text-emerald-700 tabular-nums">
-                                            <span>{t('cards.netProfit', 'Your Profit (100%)')}</span>
-                                            <span>{formatIqd(totalProfit)}</span>
-                                        </div>
+                                        {canViewProfit && (
+                                            <>
+                                                <div className="flex justify-between text-xs text-gray-500 tabular-nums">
+                                                    <span>{t('cards.fields.costPrice', 'Actual Cost')}</span>
+                                                    <span>{formatIqd(totalCost)}</span>
+                                                </div>
+                                                <div className="flex justify-between text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                                                    <span>{t('cards.netProfit', 'Your Profit (100%)')}</span>
+                                                    <span>{formatIqd(totalProfit)}</span>
+                                                </div>
+                                            </>
+                                        )}
                                     </div>
 
                                     <Radio.Group
@@ -623,12 +682,20 @@ export default function CardsCashier({ cards, debtors, recentSales, todayStats }
                                     align: 'right' as const,
                                     render: (v: number) => <span className="tabular-nums">{formatIqd(v)}</span>,
                                 },
-                                {
-                                    title: t('reports.summary.grossProfit'),
-                                    dataIndex: 'total_profit',
-                                    align: 'right' as const,
-                                    render: (v: number) => <span className="tabular-nums text-emerald-700">{formatIqd(v)}</span>,
-                                },
+                                ...(canViewProfit
+                                    ? [
+                                          {
+                                              title: t('reports.summary.grossProfit'),
+                                              dataIndex: 'total_profit',
+                                              align: 'right' as const,
+                                              render: (v: number | null) => (
+                                                  <span className="tabular-nums text-emerald-700 dark:text-emerald-400">
+                                                      {formatIqd(v ?? 0)}
+                                                  </span>
+                                              ),
+                                          },
+                                      ]
+                                    : []),
                                 {
                                     title: t('debts.columns.status'),
                                     dataIndex: 'payment_status',

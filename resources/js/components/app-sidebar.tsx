@@ -4,6 +4,7 @@ import { NavUser } from '@/components/nav-user';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { Link, usePage } from '@inertiajs/react';
 import {
+    ArrowUpDown,
     BarChart2,
     ClipboardList,
     CreditCard,
@@ -15,6 +16,7 @@ import {
     Settings,
     ShoppingCart,
     Smartphone,
+    UserCog,
     Users,
 } from 'lucide-react';
 import AppLogo from './app-logo';
@@ -29,7 +31,31 @@ export function AppSidebar() {
     const isSupervisor = user?.role === 'supervisor';
     const { isRtl } = useRtl();
 
-    const mainNavItems: any[] = [
+    // Cashiers only see counter selling operations (no profits, debtor maintenance, cost prices, staff, settings, or data export)
+    const cashierNavItems: any[] = [
+        {
+            title: t('sidebar.cashier'),
+            href: '/cashier',
+            icon: ShoppingCart,
+        },
+        {
+            title: t('cards.nav.cashier', 'Card Cashier'),
+            href: '/cards/cashier',
+            icon: Smartphone,
+        },
+        {
+            title: t('sidebar.products'),
+            href: '/products',
+            icon: Package,
+        },
+        {
+            title: t('sidebar.salesHistory'),
+            href: '/sales',
+            icon: BarChart2,
+        },
+    ];
+
+    const supervisorNavItems: any[] = [
         {
             title: t('sidebar.dashboard'),
             href: '/dashboard',
@@ -80,9 +106,6 @@ export function AppSidebar() {
             href: '/debts',
             icon: ClipboardList,
         },
-    ];
-
-    const supervisorNavItems: any[] = [
         {
             title: t('sidebar.reports'),
             href: '/reports',
@@ -94,13 +117,23 @@ export function AppSidebar() {
             icon: Folder,
         },
         {
+            title: t('cashiersAdmin.navTitle', 'Cashiers'),
+            href: '/cashiers-management',
+            icon: UserCog,
+        },
+        {
+            title: t('dataTransfer.navTitle', 'Import / Export'),
+            href: '/data-transfer',
+            icon: ArrowUpDown,
+        },
+        {
             title: t('storeSettings.navTitle', 'Store & Partners'),
             href: '/settings/store',
             icon: Settings,
         },
     ];
 
-    const navItems = isSupervisor ? [...mainNavItems, ...supervisorNavItems] : mainNavItems;
+    const navItems = isSupervisor ? supervisorNavItems : cashierNavItems;
 
     return (
         <Sidebar collapsible="icon" variant="inset" side={isRtl ? 'right' : 'left'} className="h-screen">
@@ -108,7 +141,7 @@ export function AppSidebar() {
                 <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton size="lg" asChild>
-                            <Link href={route('dashboard')} prefetch>
+                            <Link href={isSupervisor ? route('dashboard') : route('cashier')} prefetch>
                                 <AppLogo />
                             </Link>
                         </SidebarMenuButton>

@@ -545,9 +545,9 @@ export default function CardsIndex({ cards, providers, summary, stockLogs }: Pro
                         </Col>
                     </Row>
 
-                    <div className="mb-3 rounded border bg-emerald-50 px-3 py-2 text-sm">
+                    <div className="mb-3 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-gray-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-slate-100">
                         {t('cards.fields.unitProfit', 'Profit / Card')}:{' '}
-                        <strong className={liveUnitProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                        <strong className={liveUnitProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}>
                             {formatIqd(liveUnitProfit)}
                         </strong>
                     </div>

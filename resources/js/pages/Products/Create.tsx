@@ -1,5 +1,5 @@
 import React from 'react';
-import { usePage } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import { useTranslation } from 'react-i18next';
 import AppLayout from '@/layouts/app-layout';
 import ProductForm from '@/components/ProductForm/ProductForm';
@@ -28,14 +28,9 @@ const Create: React.FC = () => {
 
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <div className="create-product-page" >
-                <div className="mb-6">
-                    <h1 className="text-2xl font-bold">{t('products.create.pageTitle')}</h1>
-                </div>
-
-                <div className="bg-white p-6 rounded-lg shadow">
-                    <ProductForm categories={categories} />
-                </div>
+            <Head title={t('products.create.pageTitle')} />
+            <div className="p-4">
+                <ProductForm categories={categories} />
             </div>
         </AppLayout>
     );

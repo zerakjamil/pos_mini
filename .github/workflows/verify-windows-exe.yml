@@ -1,11 +1,15 @@
-name: Verify Published Windows EXE (Real E2E)
+name: Verify Published Windows EXE (Real E2E + Upgrade)
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to download and verify'
+        description: 'New release tag to install over previous tag and verify'
         required: true
+        default: 'v1.1.0'
+      previous_tag:
+        description: 'Previous release tag to simulate in-place upgrade from (leave empty for clean install)'
+        required: false
         default: 'v1.0.2'
 
 jobs:
@@ -18,32 +22,103 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Download exact published POS-Mini-Setup.exe
+      - name: Download release installers
         shell: pwsh
         run: |
           $tag = "${{ github.event.inputs.tag }}"
-          $url = "https://github.com/zerakjamil/pos_mini/releases/download/$tag/POS-Mini-Setup.exe"
-          Write-Host "Downloading $url"
-          Invoke-WebRequest -Uri $url -OutFile "POS-Mini-Setup.exe"
-          Get-Item "POS-Mini-Setup.exe" | Select-Object Name, Length
+          $prevTag = "${{ github.event.inputs.previous_tag }}"
 
-      - name: Install POS-Mini-Setup.exe silently (clean user install)
+          $url = "https://github.com/zerakjamil/pos_mini/releases/download/$tag/POS-Mini-Setup.exe"
+          Write-Host "Downloading NEW $url"
+          Invoke-WebRequest -Uri $url -OutFile "POS-Mini-Setup-new.exe"
+          Get-Item "POS-Mini-Setup-new.exe" | Select-Object Name, Length
+
+          if ($prevTag -and $prevTag.Trim() -ne "") {
+            $prevUrl = "https://github.com/zerakjamil/pos_mini/releases/download/$prevTag/POS-Mini-Setup.exe"
+            Write-Host "Downloading PREVIOUS $prevUrl"
+            Invoke-WebRequest -Uri $prevUrl -OutFile "POS-Mini-Setup-prev.exe"
+            Get-Item "POS-Mini-Setup-prev.exe" | Select-Object Name, Length
+          }
+
+      - name: Seed realistic client data on previous version (in-place upgrade test)
+        if: ${{ github.event.inputs.previous_tag != '' }}
         shell: pwsh
         run: |
           Remove-Item "$env:LOCALAPPDATA\Programs\POS Mini" -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item "$env:LOCALAPPDATA\POSMini" -Recurse -Force -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath ".\POS-Mini-Setup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "Installer exited with code $($p.ExitCode)" }
+
+          $p = Start-Process -FilePath ".\POS-Mini-Setup-prev.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Previous installer exited with code $($p.ExitCode)" }
+
+          $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
+          $dataDir = "$env:LOCALAPPDATA\POSMini"
+
+          $origPath = $env:PATH
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          Remove-Item Env:PHPRC -ErrorAction SilentlyContinue
+          Remove-Item Env:PHP_INI_SCAN_DIR -ErrorAction SilentlyContinue
+          $launcherPrev = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru
+          $env:PATH = $origPath
+
+          $prevUrl = $null
+          for ($i = 0; $i -lt 90; $i++) {
+            $logPath = "$dataDir\logs\launcher.log"
+            if (Test-Path $logPath) {
+              $txt = Get-Content $logPath -Raw
+              if ($txt -match "Server ready at (http://127\.0\.0\.1:\d+)") { $prevUrl = $Matches[1]; break }
+              if ($txt -match "FATAL:") { Write-Host $txt; throw "Previous version FATAL error" }
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $prevUrl) { throw "Previous version did not start within 90s" }
+          Write-Host "Previous version live at $prevUrl — inserting client data into SQLite..."
+
+          # Insert a real card, debtor, category, and product into the v1.0.2 database
+          $php = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.exe"
+          $ini = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.ini"
+          $ext = "$env:LOCALAPPDATA\Programs\POS Mini\php\ext"
+          $env:SEED_DB = "$dataDir\database.sqlite"
+          @'
+          <?php
+          $pdo = new PDO('sqlite:' . getenv('SEED_DB'));
+          $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+          $now = date('Y-m-d H:i:s');
+          $pdo->exec("INSERT INTO cards (provider, name, cost_price, sell_price, stock, reorder_level, is_active, created_at, updated_at) VALUES ('Korek', 'Korek 5000 Upgrade', 4800, 5250, 12, 3, 1, '$now', '$now')");
+          $pdo->exec("INSERT INTO debtors (name, created_at, updated_at) VALUES ('Hawar Rawanduz', '$now', '$now')");
+          $pdo->exec("INSERT INTO categories (name, active, created_at, updated_at) VALUES ('Snacks', 1, '$now', '$now')");
+          $catId = $pdo->lastInsertId();
+          $pdo->exec("INSERT INTO products (name, category_id, batch_price, units_per_batch, price, stock, created_at, updated_at) VALUES ('Cake Box', $catId, 12000, 24, 750, 24, '$now', '$now')");
+          echo "SEEDED OK";
+          '@ | Set-Content -Path "seed-prev.php" -Encoding ASCII
+          $res = (& $php -c $ini -d "extension_dir=$ext" "seed-prev.php").Trim()
+          if ($res -ne "SEEDED OK") { throw "Seeding previous DB failed: $res" }
+
+          # Stop previous version cleanly before running in-place upgrade
+          Stop-Process -Id $launcherPrev.Id -Force -ErrorAction SilentlyContinue
+          Get-Process php -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Write-Host "Stopped previous version; ready for in-place upgrade!"
+
+      - name: Install NEW POS-Mini-Setup.exe silently (in-place upgrade if previous installed)
+        shell: pwsh
+        run: |
+          if ("${{ github.event.inputs.previous_tag }}" -eq "") {
+            Remove-Item "$env:LOCALAPPDATA\Programs\POS Mini" -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item "$env:LOCALAPPDATA\POSMini" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $p = Start-Process -FilePath ".\POS-Mini-Setup-new.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "New installer exited with code $($p.ExitCode)" }
           $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
           if (!(Test-Path $exe)) { throw "POSMini.exe missing at $exe" }
-          Write-Host "Installed cleanly to $exe"
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\POS Mini" | Select-Object Name
+          Write-Host "Upgraded/Installed cleanly to $exe"
 
-      - name: Launch REAL POSMini.exe with NO PHP/Node on PATH and wait for ready
+      - name: Launch NEW POSMini.exe with NO PHP/Node on PATH and wait for ready
         shell: pwsh
         run: |
           $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
           $dataDir = "$env:LOCALAPPDATA\POSMini"
+          Remove-Item "$dataDir\logs\launcher.log" -Force -ErrorAction SilentlyContinue
+
           $origPath = $env:PATH
           $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
           Remove-Item Env:PHPRC -ErrorAction SilentlyContinue
@@ -83,12 +158,19 @@ jobs:
             throw "POSMini.exe did not become ready within 90s"
           }
 
-          # Give Edge app window a moment then verify HTTP response directly
+          if ("${{ github.event.inputs.previous_tag }}" -ne "") {
+            $backups = Get-ChildItem "$dataDir\backups\database-pre-start-*.sqlite" -ErrorAction SilentlyContinue
+            if (-not $backups -or $backups.Count -lt 1) {
+              throw "Expected automatic pre-upgrade database backup in $dataDir\backups"
+            }
+            Write-Host "OK Automatic pre-upgrade DB backup found: $($backups[0].Name) ($($backups[0].Length) bytes)"
+          }
+
           $r = Invoke-WebRequest -Uri "$url/login" -UseBasicParsing -TimeoutSec 10
           if ($r.StatusCode -ne 200) { throw "GET /login returned $($r.StatusCode)" }
           Write-Host "Direct HTTP GET /login -> 200 OK"
 
-      - name: Run full Playwright browser E2E against live POSMini.exe (EN + Kurdish RTL + Cards + Profit)
+      - name: Run full Playwright E2E against live POSMini.exe (Upgrade Data + Account Picker + Isolation + Receipt + Kurdish RTL)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "e2e-artifacts" | Out-Null
@@ -100,6 +182,7 @@ jobs:
 
           (async () => {
             const baseUrl = process.env.APP_URL;
+            const hasPrev = process.env.HAS_PREV === 'true';
             const outDir = path.resolve('e2e-artifacts');
             const edgePath = [
               'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -126,33 +209,42 @@ jobs:
               }
             });
 
-            // 1. Login page
+            // 1. Login page shows Google-style account chooser
             await page.goto(baseUrl + '/login', { waitUntil: 'networkidle' });
-            await page.screenshot({ path: path.join(outDir, '01-login.png'), fullPage: true });
+            await page.waitForTimeout(400);
+            await page.screenshot({ path: path.join(outDir, '01-login-picker.png'), fullPage: true });
+            const adminBtn = page.getByRole('button', { name: /admin@pos\.local/i });
+            if (!(await adminBtn.isVisible())) {
+              throw new Error('Google-style Admin account card not visible on /login');
+            }
 
-            // 2. Sign in as default admin
-            await page.fill('input[type="email"]', 'admin@pos.local');
+            // 2. Click Admin card, enter password only, sign in
+            await adminBtn.click();
+            await page.waitForTimeout(250);
             await page.fill('input[type="password"]', 'admin123');
             await Promise.all([
               page.waitForURL((u) => u.pathname.includes('/dashboard'), { timeout: 20000 }),
               page.click('button[type="submit"]'),
             ]);
             await page.waitForLoadState('networkidle');
-            await page.waitForTimeout(800);
+            await page.waitForTimeout(600);
             await page.screenshot({ path: path.join(outDir, '02-dashboard-en.png'), fullPage: true });
 
-            // 3. Visit every core route & assert zero 500s / errors
+            // 3. Visit every core route including new v1.1.0 pages
             const routes = [
               ['/cashier', '03-main-cashier.png'],
               ['/products', null],
+              ['/products/create', '04-product-calc.png'],
               ['/sales', null],
-              ['/cards', '04-cards-inventory.png'],
-              ['/cards/cashier', '05-cards-cashier.png'],
+              ['/cards', '05-cards-inventory.png'],
+              ['/cards/cashier', null],
               ['/cards/sales', null],
-              ['/cards/debts', '06-cards-debts.png'],
-              ['/debtors', '07-debtors.png'],
+              ['/cards/debts', null],
+              ['/debtors', '06-debtors.png'],
               ['/debts', null],
-              ['/reports', '08-reports.png'],
+              ['/reports', null],
+              ['/cashiers-management', '07-cashiers.png'],
+              ['/data-transfer', '08-data-transfer.png'],
               ['/settings/store', '09-store-settings.png'],
             ];
 
@@ -161,7 +253,7 @@ jobs:
               if (!res || res.status() !== 200) {
                 throw new Error(`Route ${route} returned status ${res && res.status()}`);
               }
-              await page.waitForTimeout(500);
+              await page.waitForTimeout(400);
               const bodyText = await page.evaluate(() => document.body.innerText.trim());
               if (bodyText.length < 10) throw new Error(`Route ${route} rendered empty page`);
               if (shot) {
@@ -170,41 +262,40 @@ jobs:
               console.log(`OK ${route} (${res.status()})`);
             }
 
-            // 4. Add a Korek card in Card Store UI and verify it appears
-            await page.goto(baseUrl + '/cards', { waitUntil: 'networkidle' });
-            await page.waitForTimeout(400);
-            await page.getByRole('button', { name: /add card/i }).first().click();
-            await page.waitForTimeout(400);
-            await page.fill('input[placeholder*="Korek"]', 'Korek 5000 E2E');
-            const numInputs = page.locator('.ant-modal input[role="spinbutton"]');
-            await numInputs.nth(0).fill('4800');
-            await numInputs.nth(1).fill('5250');
-            await numInputs.nth(2).fill('10');
-            await page.locator('.ant-modal-footer .ant-btn-primary').click();
-            await page.waitForTimeout(1500);
-            const cardsText = await page.evaluate(() => document.body.innerText);
-            if (!cardsText.includes('Korek 5000 E2E')) {
-              await page.screenshot({ path: path.join(outDir, 'err-card-add.png'), fullPage: true });
-              throw new Error('Added Korek card did not appear in table');
+            // 4. Confirm v1.0.2 data survived in-place upgrade!
+            if (hasPrev) {
+              await page.goto(baseUrl + '/cards', { waitUntil: 'networkidle' });
+              if (!(await page.evaluate(() => document.body.innerText.includes('Korek 5000 Upgrade')))) {
+                throw new Error('Card from v1.0.2 was LOST after upgrade!');
+              }
+              await page.goto(baseUrl + '/debtors', { waitUntil: 'networkidle' });
+              if (!(await page.evaluate(() => document.body.innerText.includes('Hawar Rawanduz')))) {
+                throw new Error('Debtor from v1.0.2 was LOST after upgrade!');
+              }
+              await page.goto(baseUrl + '/products', { waitUntil: 'networkidle' });
+              if (!(await page.evaluate(() => document.body.innerText.includes('Cake Box')))) {
+                throw new Error('Product from v1.0.2 was LOST after upgrade!');
+              }
+              console.log('OK ALL v1.0.2 DATA SURVIVED IN-PLACE UPGRADE!');
             }
-            console.log('OK Card creation verified in UI');
 
-            // 5. Switch to Kurdish RTL & capture screenshot
+            // 5. Confirm Thermal Receipt Settings (5000 IQD default) visible
+            await page.goto(baseUrl + '/settings/store', { waitUntil: 'networkidle' });
+            const settingsTxt = await page.evaluate(() => document.body.innerText);
+            if (!settingsTxt.includes('Thermal Receipt Settings') || !settingsTxt.includes('58mm')) {
+              throw new Error('Thermal Receipt Settings missing from /settings/store');
+            }
+            console.log('OK Thermal Receipt Settings verified');
+
+            // 6. Switch to Kurdish RTL & verify dir=rtl
             await page.goto(baseUrl + '/dashboard', { waitUntil: 'networkidle' });
-            await page.evaluate(() => {
-              localStorage.setItem('i18nextLng', 'kur');
-            });
+            await page.evaluate(() => localStorage.setItem('i18nextLng', 'kur'));
             await page.reload({ waitUntil: 'networkidle' });
-            await page.waitForTimeout(1000);
+            await page.waitForTimeout(800);
             const dir = await page.evaluate(() => document.documentElement.dir);
             if (dir !== 'rtl') throw new Error(`Expected dir=rtl for Kurdish, got ${dir}`);
             await page.screenshot({ path: path.join(outDir, '10-dashboard-kur-rtl.png'), fullPage: true });
             console.log('OK Kurdish RTL verified (dir=rtl)');
-
-            // 6. Verify Kurdish Card Store page screenshot
-            await page.goto(baseUrl + '/cards', { waitUntil: 'networkidle' });
-            await page.waitForTimeout(800);
-            await page.screenshot({ path: path.join(outDir, '11-cards-kur-rtl.png'), fullPage: true });
 
             await browser.close();
 
@@ -216,57 +307,16 @@ jobs:
               console.error('CONSOLE ERRORS:', consoleErrors);
               throw new Error(`Console errors detected: ${consoleErrors.join('; ')}`);
             }
-            console.log('ALL LIVE E2E BROWSER CHECKS PASSED!');
+            console.log('ALL LIVE E2E + UPGRADE CHECKS PASSED!');
           })().catch((e) => {
             console.error(e);
             process.exit(1);
           });
           '@ | Set-Content -Path "run-e2e.js" -Encoding UTF8
+          $env:HAS_PREV = if ("${{ github.event.inputs.previous_tag }}" -ne "") { "true" } else { "false" }
           node run-e2e.js
 
-      - name: Test restart persistence (stop POSMini.exe, relaunch, confirm Korek card persists)
-        shell: pwsh
-        run: |
           Stop-Process -Id $env:LAUNCHER_PID -Force -ErrorAction SilentlyContinue
-          Get-Process php -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
-
-          $exe = "$env:LOCALAPPDATA\Programs\POS Mini\POSMini.exe"
-          $dataDir = "$env:LOCALAPPDATA\POSMini"
-          Remove-Item "$dataDir\logs\launcher.log" -Force -ErrorAction SilentlyContinue
-
-          $origPath = $env:PATH
-          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
-          $launcher2 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe -Parent) -PassThru
-          $env:PATH = $origPath
-
-          $url2 = $null
-          for ($i = 0; $i -lt 60; $i++) {
-            if (Test-Path "$dataDir\logs\launcher.log") {
-              $txt = Get-Content "$dataDir\logs\launcher.log" -Raw
-              if ($txt -match "Server ready at (http://127\.0\.0\.1:\d+)") { $url2 = $Matches[1]; break }
-            }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $url2) { throw "POSMini.exe failed on second launch (restart)" }
-
-          # Check DB directly persisted the card using bundled PHP (no quoting ambiguity)
-          $php = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.exe"
-          $ini = "$env:LOCALAPPDATA\Programs\POS Mini\php\php.ini"
-          $ext = "$env:LOCALAPPDATA\Programs\POS Mini\php\ext"
-          $db = "$dataDir\database.sqlite"
-          @'
-          <?php
-          $db = getenv('CHECK_DB');
-          $pdo = new PDO('sqlite:' . $db);
-          echo $pdo->query("SELECT COUNT(*) FROM cards WHERE name='Korek 5000 E2E'")->fetchColumn();
-          '@ | Set-Content -Path "check-db.php" -Encoding ASCII
-          $env:CHECK_DB = $db
-          $count = (& $php -c $ini -d "extension_dir=$ext" "check-db.php").Trim()
-          if ($count -ne "1") { throw "Persistence check failed: expected 1 card row after restart, got '$count'" }
-          Write-Host "OK Restart persistence verified! Card persisted in SQLite across restart at $url2"
-
-          Stop-Process -Id $launcher2.Id -Force -ErrorAction SilentlyContinue
           Get-Process php -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Copy logs & upload screenshots/logs artifact

@@ -5,80 +5,94 @@ namespace App\Http\Controllers;
 use App\Models\Cashier;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules;
 use Inertia\Inertia;
-use Illuminate\Support\Facades\Gate;
 
 class CashierController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
     public function index()
     {
-        $cashiers = Cashier::with('user')->latest()->get();
+        $cashiers = Cashier::with('user')
+            ->latest()
+            ->get()
+            ->map(function (Cashier $c) {
+                $salesCount = $c->user ? $c->user->sales()->count() : 0;
+                $salesTotal = $c->user ? (float) $c->user->sales()->sum('total_amount') : 0;
+
+                return [
+                    'id' => $c->id,
+                    'name' => $c->name,
+                    'email' => $c->email,
+                    'phone' => $c->phone,
+                    'status' => $c->status,
+                    'user_id' => $c->user_id,
+                    'sales_count' => $salesCount,
+                    'sales_total' => round($salesTotal, 2),
+                    'created_at' => $c->created_at,
+                    'updated_at' => $c->updated_at,
+                    'user' => $c->user ? [
+                        'id' => $c->user->id,
+                        'name' => $c->user->name,
+                        'email' => $c->user->email,
+                        'role' => $c->user->role,
+                    ] : null,
+                ];
+            });
 
         return Inertia::render('Cashiers/Index', [
             'cashiers' => $cashiers,
         ]);
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
     public function create()
     {
         return Inertia::render('Cashiers/Create');
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
     public function store(Request $request)
     {
         $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255|unique:users',
-            'phone' => 'nullable|string|max:20',
-            'password' => ['required', 'confirmed', Rules\Password::defaults()],
+            'email' => 'required|string|email|max:255|unique:users,email',
+            'phone' => 'nullable|string|max:30',
+            'password' => ['required', 'confirmed', Rules\Password::min(4)],
         ]);
 
-        // Create user first
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-            'role' => 'cashier', // Changed from 'management' to 'cashier'
-        ]);
+        DB::transaction(function () use ($request) {
+            $user = User::create([
+                'name' => $request->name,
+                'email' => $request->email,
+                'password' => Hash::make($request->password),
+                'role' => 'cashier',
+                'email_verified_at' => now(),
+            ]);
 
-        // Create cashier record
-        $cashier = Cashier::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'phone' => $request->phone,
-            'status' => 'active',
-            'user_id' => $user->id,
-        ]);
+            // Force email_verified_at in case it is not fillable
+            $user->forceFill(['email_verified_at' => now()])->save();
+
+            Cashier::create([
+                'name' => $request->name,
+                'email' => $request->email,
+                'phone' => $request->phone,
+                'status' => 'active',
+                'user_id' => $user->id,
+            ]);
+        });
 
         return redirect()->route('cashiers-management.index')
-            ->with('success', 'Cashier created successfully.');
+            ->with('success', 'Cashier account created successfully.');
     }
 
-    /**
-     * Display the specified resource.
-     */
- public function show($id)
- {
-     $cashier = Cashier::with('user')->findOrFail($id);
-     return Inertia::render('Cashiers/Show', [
-         'cashier' => $cashier,
-     ]);
- }
+    public function show($id)
+    {
+        $cashier = Cashier::with('user')->findOrFail($id);
+        return Inertia::render('Cashiers/Show', [
+            'cashier' => $cashier,
+        ]);
+    }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
     public function edit($id)
     {
         $cashier = Cashier::with('user')->findOrFail($id);
@@ -87,9 +101,6 @@ class CashierController extends Controller
         ]);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
     public function update(Request $request, $id)
     {
         $cashier = Cashier::with('user')->findOrFail($id);
@@ -97,39 +108,44 @@ class CashierController extends Controller
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users,email,' . $cashier->user_id,
-            'phone' => 'nullable|string|max:20',
+            'phone' => 'nullable|string|max:30',
             'status' => 'required|in:active,inactive',
-            'password' => ['nullable', 'confirmed', Rules\Password::defaults()],
+            'password' => ['nullable', 'confirmed', Rules\Password::min(4)],
         ]);
 
-        $user = $cashier->user;
-        $user->name = $request->name;
-        $user->email = $request->email;
+        DB::transaction(function () use ($request, $cashier) {
+            $user = $cashier->user;
+            if ($user) {
+                $user->name = $request->name;
+                $user->email = $request->email;
+                if ($request->filled('password')) {
+                    $user->password = Hash::make($request->password);
+                }
+                $user->save();
+            }
 
-        if ($request->filled('password')) {
-            $user->password = Hash::make($request->password);
-        }
-
-        $user->save();
-
-        $cashier->update([
-            'name' => $request->name,
-            'email' => $request->email,
-            'phone' => $request->phone,
-            'status' => $request->status,
-        ]);
+            $cashier->update([
+                'name' => $request->name,
+                'email' => $request->email,
+                'phone' => $request->phone,
+                'status' => $request->status,
+            ]);
+        });
 
         return redirect()->route('cashiers-management.index')
             ->with('success', 'Cashier updated successfully.');
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
     public function destroy($id)
     {
         $cashier = Cashier::with('user')->findOrFail($id);
-        $cashier->user->delete();
+        DB::transaction(function () use ($cashier) {
+            $user = $cashier->user;
+            $cashier->delete();
+            if ($user && $user->role === 'cashier') {
+                $user->delete();
+            }
+        });
 
         return redirect()->route('cashiers-management.index')
             ->with('success', 'Cashier deleted successfully.');

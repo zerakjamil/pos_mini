@@ -1,7 +1,7 @@
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
 import { Head, useForm } from '@inertiajs/react';
-import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Row, Space, Typography, message } from 'antd';
+import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Radio, Row, Space, Typography, message } from 'antd';
 import { Plus, Trash2 } from 'lucide-react';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,21 +17,34 @@ interface Props {
     storeName: string;
     storePhone: string;
     storeAddress: string;
+    receiptMinAmount: number;
+    receiptPaperWidth: '58mm' | '80mm';
     partners: Partner[];
 }
 
-export default function StoreSettings({ storeName, storePhone, storeAddress, partners }: Props) {
+export default function StoreSettings({
+    storeName,
+    storePhone,
+    storeAddress,
+    receiptMinAmount,
+    receiptPaperWidth,
+    partners,
+}: Props) {
     const { t } = useTranslation();
 
     const form = useForm<{
         store_name: string;
         store_phone: string;
         store_address: string;
+        receipt_min_amount: number;
+        receipt_paper_width: '58mm' | '80mm';
         partners: Partner[];
     }>({
         store_name: storeName || 'POS Mini',
         store_phone: storePhone || '',
         store_address: storeAddress || '',
+        receipt_min_amount: Number.isFinite(Number(receiptMinAmount)) ? Number(receiptMinAmount) : 5000,
+        receipt_paper_width: receiptPaperWidth === '58mm' ? '58mm' : '80mm',
         partners: partners.length > 0 ? partners : [{ name: 'Owner', percent: 100 }],
     });
 
@@ -86,6 +99,48 @@ export default function StoreSettings({ storeName, storePhone, storeAddress, par
                             <Col span={12}>
                                 <Form.Item label={t('debtors.address')}>
                                     <Input value={form.data.store_address} onChange={(e) => form.setData('store_address', e.target.value)} />
+                                </Form.Item>
+                            </Col>
+                        </Row>
+
+                        <Divider />
+
+                        <div className="mb-3">
+                            <div className="font-semibold">{t('storeSettings.receiptTitle', 'Thermal Receipt Settings')}</div>
+                            <Text type="secondary" className="text-xs">
+                                {t(
+                                    'storeSettings.receiptNote',
+                                    'Narrow long market receipts print automatically when a sale is above this amount. Set 0 to print every sale.'
+                                )}
+                            </Text>
+                        </div>
+                        <Row gutter={12}>
+                            <Col xs={24} sm={12}>
+                                <Form.Item
+                                    label={t('storeSettings.receiptMinAmount', 'Auto-print above (IQD)')}
+                                    validateStatus={form.errors.receipt_min_amount ? 'error' : ''}
+                                    help={form.errors.receipt_min_amount}
+                                >
+                                    <InputNumber
+                                        min={0}
+                                        step={500}
+                                        style={{ width: '100%' }}
+                                        value={form.data.receipt_min_amount}
+                                        onChange={(v) => form.setData('receipt_min_amount', Number(v ?? 0))}
+                                        addonAfter={t('common.currency')}
+                                    />
+                                </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                                <Form.Item label={t('storeSettings.receiptPaperWidth', 'Paper Width')}>
+                                    <Radio.Group
+                                        value={form.data.receipt_paper_width}
+                                        onChange={(e) => form.setData('receipt_paper_width', e.target.value)}
+                                        buttonStyle="solid"
+                                    >
+                                        <Radio.Button value="58mm">58mm</Radio.Button>
+                                        <Radio.Button value="80mm">80mm</Radio.Button>
+                                    </Radio.Group>
                                 </Form.Item>
                             </Col>
                         </Row>

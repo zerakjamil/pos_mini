@@ -49,6 +49,17 @@ class LoginRequest extends FormRequest
             ]);
         }
 
+        $user = Auth::user();
+        if ($user && $user->isCashier()) {
+            $cashier = $user->cashierProfile;
+            if ($cashier && $cashier->status !== 'active') {
+                Auth::logout();
+                throw ValidationException::withMessages([
+                    'email' => 'This cashier account is inactive. Please contact the store manager.',
+                ]);
+            }
+        }
+
         RateLimiter::clear($this->throttleKey());
     }
 

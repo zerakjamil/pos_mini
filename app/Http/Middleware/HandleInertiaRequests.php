@@ -53,6 +53,8 @@ class HandleInertiaRequests extends Middleware
                 'name' => $storeName,
                 'phone' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_phone', '') : '',
                 'address' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_address', '') : '',
+                'receiptMinAmount' => Schema::hasTable('store_settings') ? (float) StoreSetting::getValue('receipt_min_amount', 5000) : 5000.0,
+                'receiptPaperWidth' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('receipt_paper_width', '80mm') : '80mm',
             ],
             'auth' => [
                 'user' => $request->user(),

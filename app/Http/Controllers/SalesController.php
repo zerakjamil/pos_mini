@@ -217,6 +217,10 @@ class SalesController extends Controller
             return response()->json(['error' => 'Sale not found'], 404);
         }
 
+        if (!auth()->user()->isSupervisor() && $sale->user_id !== auth()->id()) {
+            return response()->json(['error' => 'Unauthorized'], 403);
+        }
+
         return response()->json($sale);
     }
 }

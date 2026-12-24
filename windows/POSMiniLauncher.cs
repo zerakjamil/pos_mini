@@ -217,11 +217,43 @@ namespace POSMiniLauncher
 
         private static void EnsureDatabaseReady(SplashForm splash)
         {
+            BackupDatabaseBeforeMigrate();
+
             splash.SetStatus("Checking database schema...");
             RunArtisan("artisan migrate --force", 60000);
 
             splash.SetStatus("Initializing store account...");
             RunArtisan("artisan db:seed --force", 60000);
+        }
+
+        private static void BackupDatabaseBeforeMigrate()
+        {
+            try
+            {
+                if (!File.Exists(dbPath)) return;
+                var info = new FileInfo(dbPath);
+                if (info.Length == 0) return;
+
+                string backupsDir = Path.Combine(dataDir, "backups");
+                Directory.CreateDirectory(backupsDir);
+
+                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                string dest = Path.Combine(backupsDir, "database-pre-start-" + stamp + ".sqlite");
+                File.Copy(dbPath, dest, true);
+                Log("Backed up existing database to " + dest + " (" + info.Length + " bytes)");
+
+                // Keep only the 10 most recent automatic backups
+                var files = new DirectoryInfo(backupsDir).GetFiles("database-pre-start-*.sqlite");
+                Array.Sort(files, (a, b) => b.CreationTimeUtc.CompareTo(a.CreationTimeUtc));
+                for (int i = 10; i < files.Length; i++)
+                {
+                    try { files[i].Delete(); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("WARN: Automatic DB backup failed: " + ex.Message);
+            }
         }
 
         private static void RunArtisan(string commandArgs, int timeoutMs)

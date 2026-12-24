@@ -18,12 +18,25 @@ class ProductController extends Controller
      */
     public function index(): Response
     {
-        $products = Product::with('category')->get()->map(function ($product) {
+        $isSupervisor = auth()->user()?->isSupervisor();
+
+        $products = Product::with('category')->get()->map(function ($product) use ($isSupervisor) {
+            $unitCost = ($product->batch_price !== null && $product->units_per_batch && $product->units_per_batch > 0)
+                ? round((float) $product->batch_price / (float) $product->units_per_batch, 2)
+                : 0.0;
+            $unitProfit = round((float) $product->price - $unitCost, 2);
+            $boxProfit = round($unitProfit * max(1, (int) ($product->units_per_batch ?? 1)), 2);
+
             return [
                 'id' => $product->id,
                 'key' => (string)$product->id,
                 'name' => $product->name,
-                'price' => $product->price,
+                'price' => (float) $product->price,
+                'batch_price' => $isSupervisor ? (float) ($product->batch_price ?? 0) : null,
+                'units_per_batch' => $isSupervisor ? (int) ($product->units_per_batch ?? 1) : null,
+                'unit_cost' => $isSupervisor ? $unitCost : null,
+                'unit_profit' => $isSupervisor ? $unitProfit : null,
+                'box_profit' => $isSupervisor ? $boxProfit : null,
                 'category' => $product->category ? $product->category->name : 'Uncategorized',
                 'stock' => $product->stock,
                 'barcode' => $product->barcode ?? '',

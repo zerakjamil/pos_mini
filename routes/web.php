@@ -5,6 +5,7 @@ use App\Http\Controllers\{
     CashierController,
     CategoryController,
     DashboardController,
+    DataTransferController,
     DebtController,
     DebtorController,
     DebtPaymentController,
@@ -20,7 +21,12 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return auth()->check() ? redirect()->route('dashboard') : redirect()->route('login');
+    if (!auth()->check()) {
+        return redirect()->route('login');
+    }
+    return auth()->user()->isCashier()
+        ? redirect()->route('cashier')
+        : redirect()->route('dashboard');
 });
 
 Route::get('/home', function () {
@@ -28,67 +34,83 @@ Route::get('/home', function () {
 })->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-
-    // Main Store
+    // Accessible to both Admin (Supervisor) and Cashier (counter operations only)
     Route::get('/products', [ProductController::class, 'index'])->name('product.index');
     Route::get('/sales', [SalesController::class, 'index'])->name('sales.index');
     Route::get('/sales/{sale}', [SalesController::class, 'show'])->name('sales.show');
     Route::get('/cashier', [ProductController::class, 'cashier'])->name('cashier');
     Route::post('/sales', [SalesController::class, 'store'])->name('sales.store');
 
-    // Card Store (separate pocket-money business & separate credit ledger)
-    Route::prefix('cards')->name('cards.')->group(function () {
-        Route::get('/', [CardController::class, 'index'])->name('index');
-        Route::post('/', [CardController::class, 'store'])->name('store');
-        Route::put('/{card}', [CardController::class, 'update'])->name('update');
-        Route::post('/{card}/restock', [CardController::class, 'restock'])->name('restock');
-        Route::delete('/{card}', [CardController::class, 'destroy'])->name('destroy');
+    // Card Cashier (counter selling only; profit & cost stripped for cashiers)
+    Route::get('/cards/cashier', [CardController::class, 'cashier'])->name('cards.cashier');
+    Route::post('/cards/sell', [CardController::class, 'sell'])->name('cards.sell');
 
-        Route::get('/cashier', [CardController::class, 'cashier'])->name('cashier');
-        Route::post('/sell', [CardController::class, 'sell'])->name('sell');
-        Route::get('/sales', [CardController::class, 'sales'])->name('sales');
-        Route::get('/debts', [CardController::class, 'debts'])->name('debts');
-    });
+    // Quick-add customer name during credit checkout (no access to ledger/edit/delete)
+    Route::post('debtors', [DebtorController::class, 'store'])->name('debtors.store');
 
-    // Shared customer directory + dual-ledger debts (store_type: main | cards)
-    Route::resource('debtors', DebtorController::class);
-    Route::resource('debts', DebtController::class);
-
-    Route::resource('payments', DebtPaymentController::class)
-        ->except(['index', 'create', 'store']);
-
-    Route::get('debts/{debt}/payments', [DebtPaymentController::class, 'index'])
-        ->name('debts.payments.index');
-    Route::get('debts/{debt}/payments/create', [DebtPaymentController::class, 'create'])
-        ->name('debts.payments.create');
-    Route::post('debts/{debt}/payments', [DebtPaymentController::class, 'store'])
-        ->name('debts.payments.store');
-
-    // Supervisor routes (properly nested inside auth + verified)
+    // Admin / Supervisor ONLY (dashboard profits, debtor ledger, cost prices, reports, inventory edits, staff accounts, settings, import/export)
     Route::middleware(['role:supervisor'])->group(function () {
+        Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+        // Debtor accounts & debt maintenance (Main Store & Card Store)
+        Route::resource('debtors', DebtorController::class)->except(['store']);
+        Route::post('debtors/{debtor}/pay', [DebtorController::class, 'recordPayment'])->name('debtors.pay');
+        Route::post('debtors/{debtor}/add-debt', [DebtorController::class, 'addDebt'])->name('debtors.add-debt');
+        Route::resource('debts', DebtController::class);
+
+        Route::resource('payments', DebtPaymentController::class)
+            ->except(['index', 'create', 'store']);
+        Route::get('debts/{debt}/payments', [DebtPaymentController::class, 'index'])
+            ->name('debts.payments.index');
+        Route::get('debts/{debt}/payments/create', [DebtPaymentController::class, 'create'])
+            ->name('debts.payments.create');
+        Route::post('debts/{debt}/payments', [DebtPaymentController::class, 'store'])
+            ->name('debts.payments.store');
+
+        // Card Store management (cost prices, stock, profit, debts admin)
+        Route::prefix('cards')->name('cards.')->group(function () {
+            Route::get('/', [CardController::class, 'index'])->name('index');
+            Route::post('/', [CardController::class, 'store'])->name('store');
+            Route::put('/{card}', [CardController::class, 'update'])->name('update');
+            Route::post('/{card}/restock', [CardController::class, 'restock'])->name('restock');
+            Route::delete('/{card}', [CardController::class, 'destroy'])->name('destroy');
+            Route::get('/sales', [CardController::class, 'sales'])->name('sales');
+            Route::get('/debts', [CardController::class, 'debts'])->name('debts');
+        });
+
+        // Product Management
         Route::get('/products/create', [ProductController::class, 'create'])->name('product.create');
         Route::post('/products', [ProductController::class, 'store'])->name('product.store');
         Route::get('/products/{product}/edit', [ProductController::class, 'edit'])->name('product.edit');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('product.update');
         Route::delete('/products/{product}', [ProductController::class, 'destroy'])->name('product.destroy');
-        Route::get('/products/{product}', [ProductController::class, 'show'])->name('product.show');
 
+        // Staff / Cashiers Management
         Route::resource('cashiers-management', CashierController::class);
+
+        // Profit Reports (Main Store partners vs Card Store owner)
         Route::get('/reports', [ReportsController::class, 'index'])->name('reports.index');
+
+        // Categories & Settings
         Route::resource('categories', CategoryController::class);
         Route::resource('users', UserController::class);
 
+        // Safe accounts
         Route::resource('safe-accounts', SafeAccountController::class);
         Route::resource('safe-transactions', SafeTransactionController::class);
+        Route::get('/my-account/{accountNumber}', [SafeAccountController::class, 'myAccount'])->name('my-account');
+        Route::post('/transfer-funds', [SafeTransactionController::class, 'transferFunds'])->name('transfer-funds');
 
-        Route::get('/my-account/{accountNumber}', [SafeAccountController::class, 'myAccount'])
-            ->name('my-account');
-        Route::post('/transfer-funds', [SafeTransactionController::class, 'transferFunds'])
-            ->name('transfer-funds');
-
+        // Store & Partners
         Route::get('/settings/store', [StoreSettingsController::class, 'edit'])->name('settings.store');
         Route::put('/settings/store', [StoreSettingsController::class, 'update'])->name('settings.store.update');
+
+        // Store Data Import / Export (Move catalog or full store to another market)
+        Route::get('/data-transfer', [DataTransferController::class, 'index'])->name('data-transfer.index');
+        Route::get('/data-transfer/export/json', [DataTransferController::class, 'exportJson'])->name('data-transfer.export.json');
+        Route::get('/data-transfer/export/csv/{type}', [DataTransferController::class, 'exportCsv'])->name('data-transfer.export.csv');
+        Route::post('/data-transfer/preview', [DataTransferController::class, 'preview'])->name('data-transfer.preview');
+        Route::post('/data-transfer/import', [DataTransferController::class, 'importJson'])->name('data-transfer.import');
     });
 });
 

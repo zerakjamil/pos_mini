@@ -1,70 +1,50 @@
-import { Head, Link, usePage, router } from '@inertiajs/react';
-import { useTranslation } from 'react-i18next';
 import AppLayout from '@/layouts/app-layout';
-import { PlusCircle, Edit, Trash2, Eye } from 'lucide-react';
-import { type BreadcrumbItem } from '@/types';
-import { Button } from '@/components/ui/button';
-import SettingsLayout from '@/layouts/settings/layout';
-import { useState } from 'react';
-import {
-    Table,
-    Card,
-    Space,
-    Tag,
-    Modal,
-    Pagination,
-    message,
-    Typography
-} from 'antd';
-import { ExclamationCircleOutlined } from '@ant-design/icons';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Alert, Button, Card, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
+import { Edit, Eye, PlusCircle, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const { Title, Text } = Typography;
-const { confirm } = Modal;
+
+interface CashierRow {
+    id: number;
+    name: string;
+    email: string;
+    phone: string | null;
+    status: 'active' | 'inactive';
+    sales_count?: number;
+    sales_total?: number;
+}
 
 export default function CashiersIndex() {
     const { t } = useTranslation('management/cashier');
-    const { cashiers } = usePage().props as any;
-    const [currentPage, setCurrentPage] = useState(1);
-    const [pageSize, setPageSize] = useState(10);
+    const { t: tRoot } = useTranslation();
+    const { cashiers = [] } = usePage().props as unknown as { cashiers: CashierRow[] };
+    const currency = tRoot('common.currency');
 
-    const breadcrumbs: BreadcrumbItem[] = [
+    const breadcrumbs = [
         { title: t('breadcrumb.home'), href: route('dashboard') },
         { title: t('breadcrumb.cashiers'), href: route('cashiers-management.index') },
     ];
 
-    const showDeleteConfirm = (id: string) => {
-        confirm({
-            title: t('delete.confirm'),
-            icon: <ExclamationCircleOutlined />,
-            content: t('delete.description'),
-            okText: t('delete.yes'),
-            okType: 'danger',
-            cancelText: t('delete.no'),
-            onOk() {
-                router.delete(route('cashiers-management.destroy', id), {
-                    onSuccess: () => {
-                        message.success(t('delete.success'));
-                    },
-                    onError: () => {
-                        message.error(t('delete.error'));
-                    },
-                });
-            },
+    const handleDelete = (id: number) => {
+        router.delete(route('cashiers-management.destroy', id), {
+            preserveScroll: true,
+            onSuccess: () => message.success(t('delete.success')),
+            onError: () => message.error(t('delete.error')),
         });
     };
-
-    // Calculate pagination
-    const totalItems = cashiers.length;
-    const startIndex = (currentPage - 1) * pageSize;
-    const endIndex = Math.min(startIndex + pageSize, totalItems);
-    const currentItems = cashiers.slice(startIndex, endIndex);
 
     const columns = [
         {
             title: t('table.name'),
             dataIndex: 'name',
             key: 'name',
-            render: (text: string) => <span className="font-medium">{text}</span>,
+            render: (text: string, record: CashierRow) => (
+                <Link href={route('cashiers-management.show', record.id)} className="font-medium text-blue-700 hover:underline">
+                    {text}
+                </Link>
+            ),
         },
         {
             title: t('table.email'),
@@ -75,14 +55,30 @@ export default function CashiersIndex() {
             title: t('table.phone'),
             dataIndex: 'phone',
             key: 'phone',
-            render: (phone: string) => phone || '-',
+            render: (phone: string | null) => phone || '-',
+        },
+        {
+            title: tRoot('dashboard.stats.transactions', 'Sales'),
+            dataIndex: 'sales_count',
+            key: 'sales_count',
+            align: 'right' as const,
+            render: (v: number) => <span className="tabular-nums">{v ?? 0}</span>,
+        },
+        {
+            title: tRoot('reports.summary.totalRevenue', 'Total Sold'),
+            dataIndex: 'sales_total',
+            key: 'sales_total',
+            align: 'right' as const,
+            render: (v: number) => (
+                <span className="tabular-nums">{Number(v || 0).toLocaleString()} {currency}</span>
+            ),
         },
         {
             title: t('table.status'),
             dataIndex: 'status',
             key: 'status',
             render: (status: string) => (
-                <Tag color={status === 'active' ? 'success' : 'error'} className="capitalize">
+                <Tag color={status === 'active' ? 'success' : 'error'}>
                     {status === 'active' ? t('status.active') : t('status.inactive')}
                 </Tag>
             ),
@@ -90,88 +86,71 @@ export default function CashiersIndex() {
         {
             title: t('table.actions'),
             key: 'actions',
-            render: (_: any, record: any) => (
+            align: 'right' as const,
+            render: (_: unknown, record: CashierRow) => (
                 <Space size="small">
                     <Link href={route('cashiers-management.show', record.id)}>
-                        <Button type="text" size="small" icon={<Eye className="h-4 w-4" />} />
+                        <Button size="small" icon={<Eye size={14} />} aria-label={t('actions.view')} />
                     </Link>
                     <Link href={route('cashiers-management.edit', record.id)}>
-                        <Button type="text" size="small" icon={<Edit className="h-4 w-4" />} />
+                        <Button size="small" icon={<Edit size={14} />} aria-label={t('actions.edit')} />
                     </Link>
-                    <Button
-                        type="text"
-                        size="small"
-                        danger
-                        icon={<Trash2 className="h-4 w-4" />}
-                        onClick={() => showDeleteConfirm(record.id)}
-                    />
+                    <Popconfirm
+                        title={t('delete.confirm')}
+                        okText={t('delete.yes')}
+                        cancelText={t('delete.no')}
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => handleDelete(record.id)}
+                    >
+                        <Button size="small" danger icon={<Trash2 size={14} />} aria-label={t('actions.delete')} />
+                    </Popconfirm>
                 </Space>
             ),
         },
     ];
 
-    const handlePageChange = (page: number, pageSize?: number) => {
-        setCurrentPage(page);
-        if (pageSize) setPageSize(pageSize);
-    };
-
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
-            <SettingsLayout>
-                <Head title={t('page.title')} />
+            <Head title={t('page.title')} />
 
-                <div className="flex justify-between items-center mb-6">
-                    <Title level={2} className="!m-0">{t('page.title')}</Title>
+            <div className="flex flex-col gap-4 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <Title level={3} style={{ marginBottom: 2 }}>{t('page.title')}</Title>
+                        <Text type="secondary">
+                            {tRoot(
+                                'cashiersAdmin.subtitle',
+                                'Create staff accounts with cashier-only access (Main & Card registers, own sales, customer debt checkout). Profit reports, cost prices, and settings are hidden from cashiers.'
+                            )}
+                        </Text>
+                    </div>
                     <Link href={route('cashiers-management.create')}>
-                        <Button
-                            className="bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors"
-                            type="default"
-                        >
-                            <PlusCircle className="h-4 w-4" />
+                        <Button type="primary" icon={<PlusCircle size={16} />}>
                             {t('actions.create')}
                         </Button>
                     </Link>
                 </div>
 
-                <Card bordered={false} className="shadow-sm">
+                <Alert
+                    type="info"
+                    showIcon
+                    message={tRoot(
+                        'cashiersAdmin.permissionSummary',
+                        'Cashier accounts can: use Main Store & Card Cashier, search products, record cash/partial/debt sales, and view their own receipts. They CANNOT see profit reports, card cost prices, edit inventory, manage partners, or export store data.'
+                    )}
+                />
+
+                <Card>
                     <Table
                         columns={columns}
-                        dataSource={currentItems}
+                        dataSource={cashiers}
                         rowKey="id"
-                        pagination={false}
-                        locale={{ emptyText: t('table.noData') }}
-                        className="border rounded-md"
+                        scroll={{ x: 'max-content' }}
+                        pagination={{ pageSize: 15 }}
+                        locale={{ emptyText: tRoot('cashiersAdmin.empty', 'No cashier accounts yet. Click "Add Cashier" to create one for your staff.') }}
                     />
-
-                    {totalItems > 0 && (
-                        <div className="flex items-center justify-between px-4 py-4 border-t">
-                            <Text type="secondary" className="text-sm">
-                                {t('pagination.showing', {
-                                    from: startIndex + 1,
-                                    to: endIndex,
-                                    total: totalItems
-                                })}
-                            </Text>
-                            <Pagination
-                                current={currentPage}
-                                pageSize={pageSize}
-                                total={totalItems}
-                                onChange={handlePageChange}
-                                showSizeChanger
-                                pageSizeOptions={['10', '20', '50']}
-                                size="small"
-                                showTotal={(total, range) =>
-                                    t('pagination.showing', {
-                                        from: range[0],
-                                        to: range[1],
-                                        total
-                                    })
-                                }
-                            />
-                        </div>
-                    )}
                 </Card>
-            </SettingsLayout>
+            </div>
         </AppLayout>
     );
 }

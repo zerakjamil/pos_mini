@@ -60,7 +60,12 @@ class User extends Authenticatable
      */
     public function isCashier(): bool
     {
-        return $this->role === 'management';
+        return $this->role === 'cashier';
+    }
+
+    public function cashierProfile()
+    {
+        return $this->hasOne(Cashier::class);
     }
 
     /**

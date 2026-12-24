@@ -1,0 +1,2 @@
+import{r as p,j as m,w as f}from"./app-CIxt45Aa.js";import{a as u}from"./button-Dw5h6ton.js";var d=["a","button","div","form","h2","h3","img","input","label","li","nav","ol","p","span","svg","ul"],v=d.reduce((r,i)=>{const t=p.forwardRef((o,s)=>{const{asChild:a,...e}=o,n=a?u:i;return typeof window<"u"&&(window[Symbol.for("radix-ui")]=!0),m.jsx(n,{...e,ref:s})});return t.displayName=`Primitive.${i}`,{...r,[i]:t}},{});function x(r,i){r&&f.flushSync(()=>r.dispatchEvent(i))}export{v as P,x as d};
+//# sourceMappingURL=index-DEdYu26z.js.map
