@@ -30,11 +30,7 @@ class ProfileController extends Controller
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
         $request->user()->fill($request->validated());
-
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
-        }
-
+        // Offline single-PC POS: never clear email_verified_at on email change (no SMTP server exists).
         $request->user()->save();
 
         return to_route('profile.edit');
@@ -50,6 +46,9 @@ class ProfileController extends Controller
         ]);
 
         $user = $request->user();
+        if ($user->role === 'supervisor' && \App\Models\User::where('role', 'supervisor')->count() <= 1) {
+            return back()->withErrors(['password' => 'Cannot delete the last admin account.']);
+        }
 
         Auth::logout();
 

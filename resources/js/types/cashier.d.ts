@@ -2,6 +2,7 @@ export interface ProductType {
   id: string;
   key: string;
   name: string;
+  unit_type?: 'piece' | 'kg';
   price: number;
   category: string;
   stock: number;
@@ -11,8 +12,10 @@ export interface ProductType {
 export interface CartItem {
   id: string;
   name: string;
+  unit_type?: 'piece' | 'kg';
   price: number;
   quantity: number;
+  stock?: number;
   subtotal: number;
 }
 
@@ -38,6 +41,7 @@ export interface TransactionItem {
   transaction_id: number;
   product_id: string;
   product_name: string;
+  unit_type?: 'piece' | 'kg';
   quantity: number;
   unit_price: number;
   subtotal: number;

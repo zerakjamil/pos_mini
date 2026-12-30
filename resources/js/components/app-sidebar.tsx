@@ -18,6 +18,7 @@ import {
     Smartphone,
     UserCog,
     Users,
+    Wallet,
 } from 'lucide-react';
 import AppLogo from './app-logo';
 import { useTranslation } from 'react-i18next';
@@ -110,6 +111,11 @@ export function AppSidebar() {
             title: t('sidebar.reports'),
             href: '/reports',
             icon: PieChart,
+        },
+        {
+            title: t('operations.navTitle', 'Cash & Expenses'),
+            href: '/operations',
+            icon: Wallet,
         },
         {
             title: t('sidebar.categories'),

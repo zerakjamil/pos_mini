@@ -18,6 +18,9 @@ class StoreSettingsController extends Controller
             'storeAddress' => (string) StoreSetting::getValue('store_address', ''),
             'receiptMinAmount' => (float) StoreSetting::getValue('receipt_min_amount', 5000),
             'receiptPaperWidth' => (string) StoreSetting::getValue('receipt_paper_width', '80mm'),
+            'receiptPrintMode' => (string) StoreSetting::getValue('receipt_print_mode', 'direct'),
+            'receiptDitherMode' => (string) StoreSetting::getValue('receipt_dither_mode', 'adaptive'),
+            'receiptPrinterName' => (string) StoreSetting::getValue('receipt_printer_name', ''),
             'partners' => StoreSetting::getPartners(),
         ]);
     }
@@ -30,6 +33,9 @@ class StoreSettingsController extends Controller
             'store_address' => 'nullable|string|max:255',
             'receipt_min_amount' => 'nullable|numeric|min:0|max:100000000',
             'receipt_paper_width' => 'nullable|in:58mm,80mm',
+            'receipt_print_mode' => 'nullable|in:direct,browser',
+            'receipt_dither_mode' => 'nullable|in:adaptive,solid',
+            'receipt_printer_name' => 'nullable|string|max:150',
             'partners' => 'required|array|min:1',
             'partners.*.name' => 'required|string|max:80',
             'partners.*.percent' => 'required|numeric|min:0|max:100',
@@ -50,6 +56,15 @@ class StoreSettingsController extends Controller
         }
         if (!empty($validated['receipt_paper_width'])) {
             StoreSetting::setValue('receipt_paper_width', $validated['receipt_paper_width']);
+        }
+        if (!empty($validated['receipt_print_mode'])) {
+            StoreSetting::setValue('receipt_print_mode', $validated['receipt_print_mode']);
+        }
+        if (!empty($validated['receipt_dither_mode'])) {
+            StoreSetting::setValue('receipt_dither_mode', $validated['receipt_dither_mode']);
+        }
+        if (array_key_exists('receipt_printer_name', $validated)) {
+            StoreSetting::setValue('receipt_printer_name', trim((string) ($validated['receipt_printer_name'] ?? '')));
         }
         StoreSetting::setValue('main_store_partners', array_values($validated['partners']));
 

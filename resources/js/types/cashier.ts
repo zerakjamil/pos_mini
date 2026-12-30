@@ -2,6 +2,7 @@ export interface ProductType {
   key: string;
   id: string;
   name: string;
+  unit_type?: 'piece' | 'kg';
   price: number;
   barcode: string;
   category: string;

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <!-- Outer badge -->
+  <circle cx="120" cy="120" r="108" fill="none" stroke="#0f172a" stroke-width="10"/>
+  <circle cx="120" cy="120" r="94" fill="none" stroke="#0f172a" stroke-width="2.5"/>
+
+  <!-- Rawanduz mountain peaks (subtle local identity) -->
+  <path d="M46 116 L84 68 L108 98 L134 58 L194 116" fill="none" stroke="#0f172a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M124 73 L134 58 L145 74" fill="#0f172a"/>
+
+  <!-- Minimal clean shopping basket -->
+  <path d="M62 118 H178 L165 168 H75 Z" fill="none" stroke="#0f172a" stroke-width="9" stroke-linejoin="round"/>
+  <line x1="88" y1="118" x2="102" y2="94" stroke="#0f172a" stroke-width="8" stroke-linecap="round"/>
+  <line x1="152" y1="118" x2="138" y2="94" stroke="#0f172a" stroke-width="8" stroke-linecap="round"/>
+  <line x1="94" y1="133" x2="98" y2="153" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>
+  <line x1="120" y1="133" x2="120" y2="153" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>
+  <line x1="146" y1="133" x2="142" y2="153" stroke="#0f172a" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Bottom label inside badge -->
+  <text x="120" y="191" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="1.5" fill="#0f172a">RAWANDUZ</text>
+</svg>

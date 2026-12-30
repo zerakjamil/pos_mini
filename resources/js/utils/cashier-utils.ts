@@ -7,40 +7,103 @@ export const calculateTotal = (cartItems: CartItem[]): number => {
   return cartItems.reduce((sum, item) => sum + item.subtotal, 0);
 };
 
+export const roundWeight = (val: number): number => Math.round(val * 1000) / 1000;
+
+export const roundMoney = (val: number): number => Math.round(val * 100) / 100;
+
+export const formatQty = (qty: number, unitType?: 'piece' | 'kg', kgLabel = 'kg'): string => {
+  const num = Number(qty || 0);
+  if (unitType === 'kg') {
+    const clean = num.toFixed(3).replace(/\.?0+$/, '');
+    return `${clean || '0'} ${kgLabel}`;
+  }
+  return String(Math.round(num));
+};
+
 /**
  * Add a product to the cart
  * If the product already exists in the cart, increase its quantity
  */
 export const addProductToCart = (product: ProductType, cartItems: CartItem[]): CartItem[] => {
-  // Check if the product is already in the cart
   const existingItemIndex = cartItems.findIndex(item => item.id === product.id);
+  const unitType = product.unit_type || 'piece';
 
   if (existingItemIndex >= 0) {
-    // Product exists, update quantity
     const updatedItems = [...cartItems];
     const existingItem = updatedItems[existingItemIndex];
-    const newQuantity = existingItem.quantity + 1;
+    const newQuantity = unitType === 'kg'
+      ? roundWeight(existingItem.quantity + 1)
+      : existingItem.quantity + 1;
 
     updatedItems[existingItemIndex] = {
       ...existingItem,
       quantity: newQuantity,
-      subtotal: product.price * newQuantity
+      subtotal: roundMoney(product.price * newQuantity),
     };
 
     return updatedItems;
-  } else {
-    // Product doesn't exist, add it
-    return [
-      ...cartItems,
-      {
-        id: product.id,
-        name: product.name,
-        price: product.price,
-        quantity: 1,
-        subtotal: product.price
-      }
-    ];
   }
+
+  return [
+    ...cartItems,
+    {
+      key: product.key || product.id,
+      id: product.id,
+      name: product.name,
+      unit_type: unitType,
+      price: Number(product.price),
+      barcode: product.barcode || '',
+      category: product.category || '',
+      stock: Number(product.stock),
+      quantity: 1,
+      subtotal: roundMoney(Number(product.price)),
+    },
+  ];
+};
+
+/**
+ * Add a weighted (kg) product with an explicit weight to the cart.
+ * Merges with an existing line for the same product.
+ */
+export const addWeightedProductToCart = (
+  product: ProductType,
+  weightKg: number,
+  cartItems: CartItem[]
+): CartItem[] => {
+  const addedWeight = roundWeight(Math.max(0, weightKg));
+  if (addedWeight <= 0) return cartItems;
+
+  const existingItemIndex = cartItems.findIndex(item => item.id === product.id);
+
+  if (existingItemIndex >= 0) {
+    const updatedItems = [...cartItems];
+    const existingItem = updatedItems[existingItemIndex];
+    const newQuantity = roundWeight(existingItem.quantity + addedWeight);
+
+    updatedItems[existingItemIndex] = {
+      ...existingItem,
+      quantity: newQuantity,
+      subtotal: roundMoney(Number(product.price) * newQuantity),
+    };
+
+    return updatedItems;
+  }
+
+  return [
+    ...cartItems,
+    {
+      key: product.key || product.id,
+      id: product.id,
+      name: product.name,
+      unit_type: 'kg',
+      price: Number(product.price),
+      barcode: product.barcode || '',
+      category: product.category || '',
+      stock: Number(product.stock),
+      quantity: addedWeight,
+      subtotal: roundMoney(Number(product.price) * addedWeight),
+    },
+  ];
 };
 
 /**
@@ -52,11 +115,11 @@ export const updateItemQuantity = (itemId: string, quantity: number, cartItems: 
     return removeItemFromCart(itemId, cartItems);
   }
 
-  return cartItems.map(item =>
-    item.id === itemId
-      ? { ...item, quantity, subtotal: item.price * quantity }
-      : item
-  );
+  return cartItems.map(item => {
+    if (item.id !== itemId) return item;
+    const nextQty = item.unit_type === 'kg' ? roundWeight(quantity) : Math.max(1, Math.round(quantity));
+    return { ...item, quantity: nextQty, subtotal: roundMoney(item.price * nextQty) };
+  });
 };
 
 /**

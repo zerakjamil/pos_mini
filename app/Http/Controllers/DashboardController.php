@@ -48,7 +48,7 @@ class DashboardController extends Controller
                     : (($item->batch_price !== null && $item->units_per_batch && (float) $item->units_per_batch > 0)
                         ? (float) $item->batch_price / (float) $item->units_per_batch
                         : 0.0);
-                $todayMainProfit += ((float) $item->subtotal) - ($unitCost * (int) $item->quantity);
+                $todayMainProfit += ((float) $item->subtotal) - ($unitCost * (float) $item->quantity);
             }
         }
 

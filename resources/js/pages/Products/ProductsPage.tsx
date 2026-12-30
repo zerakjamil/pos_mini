@@ -13,6 +13,7 @@ interface ProductType {
     key: string;
     id: string;
     name: string;
+    unit_type?: 'piece' | 'kg';
     price: number;
     batch_price: number | null;
     units_per_batch: number | null;
@@ -63,14 +64,18 @@ const ProductsPage: React.FC = () => {
             title: t('products.name'),
             dataIndex: 'name',
             key: 'name',
-            render: (text, record) =>
-                isSupervisor ? (
-                    <Link href={route('product.edit', record.id)} className="font-medium text-blue-700 hover:underline">
-                        {text}
-                    </Link>
-                ) : (
-                    <span className="font-medium">{text}</span>
-                ),
+            render: (text, record) => (
+                <Space size={6}>
+                    {isSupervisor ? (
+                        <Link href={route('product.edit', record.id)} className="font-medium text-blue-700 hover:underline dark:text-blue-400">
+                            {text}
+                        </Link>
+                    ) : (
+                        <span className="font-medium">{text}</span>
+                    )}
+                    {record.unit_type === 'kg' && <Tag color="cyan" style={{ margin: 0 }}>{t('weight.kgUnit', 'kg')}</Tag>}
+                </Space>
+            ),
         },
         {
             title: t('products.category'),
@@ -96,7 +101,10 @@ const ProductsPage: React.FC = () => {
                     r.batch_price ? (
                         <div className="tabular-nums text-xs">
                             <div>{fmt(r.batch_price)}</div>
-                            <Text type="secondary">÷ {r.units_per_batch}</Text>
+                            <Text type="secondary">
+                                ÷ {Number(r.units_per_batch || 1).toFixed(3).replace(/\.?0+$/, '')}
+                                {r.unit_type === 'kg' ? ` ${t('weight.kgUnit', 'kg')}` : ''}
+                            </Text>
                         </div>
                     ) : (
                         '-'
@@ -117,7 +125,12 @@ const ProductsPage: React.FC = () => {
         dataIndex: 'price',
         key: 'price',
         align: 'right',
-        render: (price) => <span className="tabular-nums font-medium">{fmt(price)}</span>,
+        render: (price, record) => (
+            <span className="tabular-nums font-medium">
+                {fmt(price)}
+                {record.unit_type === 'kg' ? `/${t('weight.kgUnit', 'kg')}` : ''}
+            </span>
+        ),
         sorter: (a, b) => a.price - b.price,
     });
 
@@ -162,12 +175,17 @@ const ProductsPage: React.FC = () => {
             dataIndex: 'stock',
             key: 'stock',
             align: 'right',
-            render: (stock, record) =>
-                record.low_stock ? (
-                    <Badge status="warning" text={`${stock}`} />
+            render: (stock, record) => {
+                const formatted =
+                    record.unit_type === 'kg'
+                        ? `${Number(stock || 0).toFixed(3).replace(/\.?0+$/, '')} ${t('weight.kgUnit', 'kg')}`
+                        : `${stock}`;
+                return record.low_stock ? (
+                    <Badge status="warning" text={formatted} />
                 ) : (
-                    <span className="tabular-nums">{stock}</span>
-                ),
+                    <span className="tabular-nums">{formatted}</span>
+                );
+            },
             sorter: (a, b) => a.stock - b.stock,
         },
         {
@@ -214,7 +232,7 @@ const ProductsPage: React.FC = () => {
                 { title: t('products.title'), href: route('product.index') },
             ]}
         >
-            <div className="flex flex-col gap-4 p-4">
+            <div className="flex min-w-0 flex-col gap-4 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <Title level={3} style={{ margin: 0 }}>{t('products.management')}</Title>
                     {isSupervisor && (
@@ -264,8 +282,9 @@ const ProductsPage: React.FC = () => {
                     </div>
                 </Card>
 
-                <Card>
+                <Card styles={{ body: { padding: 12 } }}>
                     <Table
+                        size="small"
                         columns={columns}
                         dataSource={filteredProducts}
                         rowKey="key"

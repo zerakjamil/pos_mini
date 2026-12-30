@@ -35,14 +35,28 @@ class CategoryController extends Controller
      */
     public function store(Request $request)
     {
+        if (is_string($request->input('name'))) {
+            $request->merge(['name' => trim($request->input('name'))]);
+        }
+
         $validated = $request->validate([
-            'name' => 'required|string|unique:categories,name',
+            'name' => 'required|string|max:120|unique:categories,name',
             'description' => 'nullable|string',
             'color_code' => 'nullable|string|size:7',
             'active' => 'boolean',
         ]);
 
+        $validated['active'] = $validated['active'] ?? true;
+
         $category = Category::create($validated);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'id' => $category->id,
+                'name' => $category->name,
+                'active' => $category->active,
+            ], 201);
+        }
 
         return redirect()->route('categories.show', $category->id)
             ->with('success', 'Category created successfully');

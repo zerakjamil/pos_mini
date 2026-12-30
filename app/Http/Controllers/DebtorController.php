@@ -110,7 +110,13 @@ class DebtorController extends Controller
                 'debt_id' => $debt->id,
                 'reference' => $debt->sale?->transaction_number ?? $debt->cardSale?->transaction_number ?? null,
                 'timestamp' => $debt->created_at?->toIso8601String(),
-                'items' => $debt->sale?->items?->map(fn ($i) => "{$i->product_name} ×{$i->quantity}")->values()->all()
+                'items' => $debt->sale?->items?->map(function ($i) {
+                    if (($i->unit_type ?? 'piece') === 'kg') {
+                        $q = rtrim(rtrim(number_format((float) $i->quantity, 3, '.', ''), '0'), '.');
+                        return "{$i->product_name} {$q} kg";
+                    }
+                    return "{$i->product_name} ×" . (int) round((float) $i->quantity);
+                })->values()->all()
                     ?? $debt->cardSale?->items?->map(fn ($i) => "{$i->card_name} ×{$i->quantity}")->values()->all()
                     ?? [],
             ]);
@@ -248,6 +254,12 @@ class DebtorController extends Controller
 
     public function destroy(Debtor $debtor)
     {
+        $remaining = (float) $debtor->debts()->sum('balance');
+        if ($remaining > 0.01) {
+            return back()->with('error', "Cannot delete {$debtor->name} while they still owe " . number_format($remaining) . " IQD.");
+        }
+
+        \App\Models\AuditLog::record('debtor.delete', $debtor, ['name' => $debtor->name]);
         $debtor->delete();
 
         return redirect()->route('debtors.index')

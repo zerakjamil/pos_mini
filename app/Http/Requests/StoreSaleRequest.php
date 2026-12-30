@@ -15,14 +15,16 @@ class StoreSaleRequest extends FormRequest
     public function rules(): array
     {
         $rules = [
-            'payment_method' => ['required', 'string'],
+            'payment_method' => ['required', 'string', Rule::in(['cash', 'debt', 'card'])],
             'payment_type' => ['required', Rule::in(['cash', 'partial', 'debt'])],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.id' => ['required'],
-            'items.*.quantity' => ['required', 'integer', 'min:1'],
-            'items.*.price' => ['required', 'numeric', 'min:0'],
-            'items.*.subtotal' => ['required', 'numeric', 'min:0'],
-            'total_amount' => ['required', 'numeric', 'min:0'],
+            'items.*.id' => ['required', 'exists:products,id'],
+            'items.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'items.*.price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.subtotal' => ['nullable', 'numeric', 'min:0'],
+            'total_amount' => ['nullable', 'numeric', 'min:0'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'idempotency_key' => ['nullable', 'string', 'max:80'],
             'due_date' => ['nullable', 'date'],
         ];
 

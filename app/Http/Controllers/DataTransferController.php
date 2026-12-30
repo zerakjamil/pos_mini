@@ -87,12 +87,13 @@ class DataTransferController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
 
             if ($type === 'products') {
-                fputcsv($out, ['ID', 'Name', 'Barcode', 'Brand', 'Category', 'Box Cost', 'Units Per Box', 'Unit Cost', 'Sell Price', 'Unit Profit', 'Stock', 'Reorder Level', 'Expiration Date']);
+                fputcsv($out, ['ID', 'Name', 'Unit Type', 'Barcode', 'Brand', 'Category', 'Box/Crate Cost', 'Units/Kg Per Batch', 'Unit Cost', 'Sell Price', 'Unit Profit', 'Stock', 'Reorder Level', 'Expiration Date']);
                 Product::with('category')->orderBy('name')->each(function (Product $p) use ($out) {
                     $unitCost = ($p->batch_price !== null && $p->units_per_batch > 0) ? round($p->batch_price / $p->units_per_batch, 2) : 0;
-                    fputcsv($out, [
+                    fputcsv($out, array_map([$this, 'csvSafe'], [
                         $p->id,
                         $p->name,
+                        $p->unit_type ?? 'piece',
                         $p->barcode,
                         $p->brand,
                         $p->category?->name ?? '',
@@ -104,12 +105,12 @@ class DataTransferController extends Controller
                         $p->stock,
                         $p->reorder_level,
                         $p->expiration_date?->format('Y-m-d') ?? '',
-                    ]);
+                    ]));
                 });
             } elseif ($type === 'cards') {
                 fputcsv($out, ['ID', 'Provider', 'Name', 'Cost Price', 'Sell Price', 'Unit Profit', 'Stock', 'Reorder Level', 'Active']);
                 Card::orderBy('provider')->orderBy('name')->each(function (Card $c) use ($out) {
-                    fputcsv($out, [
+                    fputcsv($out, array_map([$this, 'csvSafe'], [
                         $c->id,
                         $c->provider,
                         $c->name,
@@ -119,7 +120,7 @@ class DataTransferController extends Controller
                         $c->stock,
                         $c->reorder_level,
                         $c->is_active ? 'yes' : 'no',
-                    ]);
+                    ]));
                 });
             } elseif ($type === 'debtors') {
                 fputcsv($out, ['ID', 'Name', 'Main Store Debt', 'Card Store Debt', 'Total Remaining', 'Total Taken', 'Total Repaid']);
@@ -128,7 +129,7 @@ class DataTransferController extends Controller
                     $cardBal = $d->debts->where('store_type', 'cards')->sum('balance');
                     $totalTaken = $d->debts->sum('amount');
                     $totalPaid = max(0, $totalTaken - ($mainBal + $cardBal));
-                    fputcsv($out, [
+                    fputcsv($out, array_map([$this, 'csvSafe'], [
                         $d->id,
                         $d->name,
                         round($mainBal, 2),
@@ -136,11 +137,11 @@ class DataTransferController extends Controller
                         round($mainBal + $cardBal, 2),
                         round($totalTaken, 2),
                         round($totalPaid, 2),
-                    ]);
+                    ]));
                 });
             } else {
-                fputcsv($out, ['Message']);
-                fputcsv($out, ['Unknown export type']);
+                fclose($out);
+                abort(404, 'Unknown export type.');
             }
 
             fclose($out);
@@ -225,7 +226,7 @@ class DataTransferController extends Controller
                     ['name' => $row['name']],
                     [
                         'description' => $row['description'] ?? null,
-                        'color' => $row['color'] ?? null,
+                        'color_code' => $row['color_code'] ?? $row['color'] ?? null,
                         'active' => (bool) ($row['active'] ?? true),
                     ]
                 );
@@ -243,13 +244,14 @@ class DataTransferController extends Controller
 
                 $attrs = [
                     'name' => $row['name'],
+                    'unit_type' => in_array($row['unit_type'] ?? 'piece', ['piece', 'kg'], true) ? $row['unit_type'] : 'piece',
                     'barcode' => !empty($row['barcode']) ? $row['barcode'] : null,
                     'price' => $row['price'] ?? 0,
                     'batch_price' => $row['batch_price'] ?? 0,
-                    'units_per_batch' => max(1, (int) ($row['units_per_batch'] ?? 1)),
+                    'units_per_batch' => max(0.001, (float) ($row['units_per_batch'] ?? 1)),
                     'category_id' => $mappedCatId,
-                    'stock' => (int) ($row['stock'] ?? 0),
-                    'reorder_level' => $row['reorder_level'] ?? 5,
+                    'stock' => (float) ($row['stock'] ?? 0),
+                    'reorder_level' => (float) ($row['reorder_level'] ?? 5),
                     'brand' => $row['brand'] ?? null,
                     'expiration_date' => !empty($row['expiration_date']) ? substr((string) $row['expiration_date'], 0, 10) : null,
                 ];
@@ -262,9 +264,11 @@ class DataTransferController extends Controller
                 $summary['products']++;
             }
 
-            // 3. Card Store catalog
+            // 3. Card Store catalog (map old ID -> new ID for restoring card_sales/card_stock_logs)
+            $cardIdMap = [];
             foreach ($data['cards'] ?? [] as $row) {
-                Card::updateOrCreate(
+                $oldId = $row['id'] ?? null;
+                $card = Card::updateOrCreate(
                     ['provider' => $row['provider'], 'name' => $row['name']],
                     [
                         'denomination' => $row['denomination'] ?? null,
@@ -276,6 +280,9 @@ class DataTransferController extends Controller
                         'notes' => $row['notes'] ?? null,
                     ]
                 );
+                if ($oldId !== null) {
+                    $cardIdMap[$oldId] = $card->id;
+                }
                 $summary['cards']++;
             }
 
@@ -310,6 +317,7 @@ class DataTransferController extends Controller
                 }
 
                 $saleIdMap = [];
+                $newSaleIds = [];
                 $userId = auth()->id();
                 foreach ($data['sales'] ?? [] as $row) {
                     $oldId = $row['id'] ?? null;
@@ -321,10 +329,12 @@ class DataTransferController extends Controller
                             'user_id' => $userId,
                             'debtor_id' => isset($row['debtor_id'], $debtorIdMap[$row['debtor_id']]) ? $debtorIdMap[$row['debtor_id']] : null,
                             'total_amount' => $row['total_amount'] ?? 0,
+                            'discount_amount' => $row['discount_amount'] ?? 0,
                             'amount_paid' => $row['amount_paid'] ?? 0,
                             'change_amount' => $row['change_amount'] ?? 0,
                             'payment_method' => $row['payment_method'] ?? 'cash',
                             'payment_status' => $row['payment_status'] ?? 'paid',
+                            'status' => $row['status'] ?? 'completed',
                             'cashier_name' => $row['cashier_name'] ?? null,
                             'customer_name' => $row['customer_name'] ?? null,
                             'customer_phone' => $row['customer_phone'] ?? null,
@@ -334,21 +344,97 @@ class DataTransferController extends Controller
                     );
                     if ($oldId !== null) {
                         $saleIdMap[$oldId] = $sale->id;
+                        if ($sale->wasRecentlyCreated || $mode === 'replace') {
+                            $newSaleIds[$oldId] = true;
+                        }
                     }
                 }
 
+                foreach ($data['sale_items'] ?? [] as $row) {
+                    $oldSaleId = $row['sale_id'] ?? null;
+                    if ($oldSaleId === null || !isset($saleIdMap[$oldSaleId], $newSaleIds[$oldSaleId])) continue;
+                    SaleItem::create([
+                        'sale_id' => $saleIdMap[$oldSaleId],
+                        'product_id' => (string) ($row['product_id'] ?? ''),
+                        'product_name' => $row['product_name'] ?? '',
+                        'unit_type' => in_array($row['unit_type'] ?? 'piece', ['piece', 'kg'], true) ? $row['unit_type'] : 'piece',
+                        'quantity' => (float) ($row['quantity'] ?? 1),
+                        'unit_price' => $row['unit_price'] ?? 0,
+                        'unit_cost' => $row['unit_cost'] ?? 0,
+                        'subtotal' => $row['subtotal'] ?? 0,
+                    ]);
+                }
+
+                $cardSaleIdMap = [];
+                $newCardSaleIds = [];
+                foreach ($data['card_sales'] ?? [] as $row) {
+                    $oldId = $row['id'] ?? null;
+                    $tx = $row['transaction_number'] ?? null;
+                    if (!$tx) continue;
+                    $cs = CardSale::firstOrCreate(
+                        ['transaction_number' => $tx],
+                        [
+                            'user_id' => $userId,
+                            'debtor_id' => isset($row['debtor_id'], $debtorIdMap[$row['debtor_id']]) ? $debtorIdMap[$row['debtor_id']] : null,
+                            'total_amount' => $row['total_amount'] ?? 0,
+                            'total_cost' => $row['total_cost'] ?? 0,
+                            'total_profit' => $row['total_profit'] ?? 0,
+                            'amount_paid' => $row['amount_paid'] ?? 0,
+                            'change_amount' => $row['change_amount'] ?? 0,
+                            'payment_status' => $row['payment_status'] ?? 'paid',
+                            'status' => $row['status'] ?? 'completed',
+                            'customer_name' => $row['customer_name'] ?? null,
+                            'customer_phone' => $row['customer_phone'] ?? null,
+                            'notes' => $row['notes'] ?? null,
+                            'created_at' => $row['created_at'] ?? now(),
+                            'updated_at' => $row['updated_at'] ?? now(),
+                        ]
+                    );
+                    if ($oldId !== null) {
+                        $cardSaleIdMap[$oldId] = $cs->id;
+                        if ($cs->wasRecentlyCreated || $mode === 'replace') {
+                            $newCardSaleIds[$oldId] = true;
+                        }
+                    }
+                }
+
+                foreach ($data['card_sale_items'] ?? [] as $row) {
+                    $oldCsId = $row['card_sale_id'] ?? null;
+                    if ($oldCsId === null || !isset($cardSaleIdMap[$oldCsId], $newCardSaleIds[$oldCsId])) continue;
+                    $mappedCardId = isset($row['card_id'], $cardIdMap[$row['card_id']]) ? $cardIdMap[$row['card_id']] : null;
+                    if (!$mappedCardId) continue;
+                    CardSaleItem::create([
+                        'card_sale_id' => $cardSaleIdMap[$oldCsId],
+                        'card_id' => $mappedCardId,
+                        'provider' => $row['provider'] ?? '',
+                        'card_name' => $row['card_name'] ?? '',
+                        'quantity' => (int) ($row['quantity'] ?? 1),
+                        'cost_price' => $row['cost_price'] ?? 0,
+                        'sell_price' => $row['sell_price'] ?? 0,
+                        'subtotal' => $row['subtotal'] ?? 0,
+                        'profit' => $row['profit'] ?? 0,
+                        'serial_or_pin' => $row['serial_or_pin'] ?? null,
+                    ]);
+                }
+
                 if ($mode === 'replace') {
-                    foreach ($data['sale_items'] ?? [] as $row) {
-                        if (!isset($row['sale_id'], $saleIdMap[$row['sale_id']])) continue;
-                        SaleItem::create([
-                            'sale_id' => $saleIdMap[$row['sale_id']],
-                            'product_id' => (string) ($row['product_id'] ?? ''),
-                            'product_name' => $row['product_name'] ?? '',
-                            'quantity' => (int) ($row['quantity'] ?? 1),
-                            'unit_price' => $row['unit_price'] ?? 0,
+                    foreach ($data['card_stock_logs'] ?? [] as $row) {
+                        $mappedCardId = isset($row['card_id'], $cardIdMap[$row['card_id']]) ? $cardIdMap[$row['card_id']] : null;
+                        if (!$mappedCardId) continue;
+                        $log = CardStockLog::create([
+                            'card_id' => $mappedCardId,
+                            'user_id' => $userId,
+                            'quantity_change' => (int) ($row['quantity_change'] ?? 0),
                             'unit_cost' => $row['unit_cost'] ?? 0,
-                            'subtotal' => $row['subtotal'] ?? 0,
+                            'reason' => $row['reason'] ?? 'adjustment',
+                            'notes' => $row['notes'] ?? null,
                         ]);
+                        if (!empty($row['created_at'])) {
+                            $log->timestamps = false;
+                            $log->created_at = $row['created_at'];
+                            $log->updated_at = $row['updated_at'] ?? $row['created_at'];
+                            $log->save();
+                        }
                     }
                 }
 
@@ -356,13 +442,33 @@ class DataTransferController extends Controller
                 foreach ($data['debts'] ?? [] as $row) {
                     $oldId = $row['id'] ?? null;
                     if (!isset($row['debtor_id'], $debtorIdMap[$row['debtor_id']])) continue;
+                    $mappedDebtorId = $debtorIdMap[$row['debtor_id']];
+                    $storeType = $row['store_type'] ?? 'main';
+                    $desc = $row['description'] ?? 'Imported debt';
+                    $amt = $row['amount'] ?? 0;
+
+                    if ($mode === 'merge') {
+                        $dupQuery = Debt::where('debtor_id', $mappedDebtorId)
+                            ->where('store_type', $storeType)
+                            ->where('amount', $amt)
+                            ->where('description', $desc);
+                        if (!empty($row['created_at'])) {
+                            $dupQuery->where('created_at', $row['created_at']);
+                        }
+                        if ($existingDebt = $dupQuery->first()) {
+                            if ($oldId !== null) $debtIdMap[$oldId] = $existingDebt->id;
+                            continue;
+                        }
+                    }
+
                     $debt = Debt::create([
-                        'debtor_id' => $debtorIdMap[$row['debtor_id']],
-                        'store_type' => $row['store_type'] ?? 'main',
+                        'debtor_id' => $mappedDebtorId,
+                        'store_type' => $storeType,
                         'sale_id' => isset($row['sale_id'], $saleIdMap[$row['sale_id']]) ? $saleIdMap[$row['sale_id']] : null,
-                        'amount' => $row['amount'] ?? 0,
+                        'card_sale_id' => isset($row['card_sale_id'], $cardSaleIdMap[$row['card_sale_id']]) ? $cardSaleIdMap[$row['card_sale_id']] : null,
+                        'amount' => $amt,
                         'balance' => $row['balance'] ?? 0,
-                        'description' => $row['description'] ?? 'Imported debt',
+                        'description' => $desc,
                         'due_date' => !empty($row['due_date']) ? substr((string) $row['due_date'], 0, 10) : now()->addDays(30)->toDateString(),
                         'status' => $row['status'] ?? 'pending',
                     ]);
@@ -380,10 +486,24 @@ class DataTransferController extends Controller
 
                 foreach ($data['debt_payments'] ?? [] as $row) {
                     if (!isset($row['debt_id'], $debtIdMap[$row['debt_id']])) continue;
+                    $mappedDebtId = $debtIdMap[$row['debt_id']];
+                    $payAmt = $row['amount'] ?? 0;
+                    $payDate = !empty($row['payment_date']) ? substr((string) $row['payment_date'], 0, 10) : now()->toDateString();
+
+                    if ($mode === 'merge') {
+                        $dupPay = DebtPayment::where('debt_id', $mappedDebtId)
+                            ->where('amount', $payAmt)
+                            ->where('payment_date', $payDate);
+                        if (!empty($row['created_at'])) {
+                            $dupPay->where('created_at', $row['created_at']);
+                        }
+                        if ($dupPay->exists()) continue;
+                    }
+
                     $payment = DebtPayment::create([
-                        'debt_id' => $debtIdMap[$row['debt_id']],
-                        'amount' => $row['amount'] ?? 0,
-                        'payment_date' => !empty($row['payment_date']) ? substr((string) $row['payment_date'], 0, 10) : now()->toDateString(),
+                        'debt_id' => $mappedDebtId,
+                        'amount' => $payAmt,
+                        'payment_date' => $payDate,
                         'payment_method' => $row['payment_method'] ?? 'cash',
                         'reference_number' => $row['reference_number'] ?? null,
                         'notes' => $row['notes'] ?? null,
@@ -405,5 +525,13 @@ class DataTransferController extends Controller
         }
 
         return back()->with('success', $msg . '.');
+    }
+
+    private function csvSafe(mixed $value): mixed
+    {
+        if (is_string($value) && $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $value;
+        }
+        return $value;
     }
 }

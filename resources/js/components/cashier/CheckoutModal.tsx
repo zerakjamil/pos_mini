@@ -48,15 +48,9 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const [selectedDenominations, setSelectedDenominations] = useState<number[]>([]);
     const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
     const [customerName, setCustomerName] = useState('');
-    const [customerPhone, setCustomerPhone] = useState('');
     const [savingCustomer, setSavingCustomer] = useState(false);
 
-    const denominations = [
-        { value: 5000, color: '#e6f7ff' },
-        { value: 10000, color: '#fff7e6' },
-        { value: 25000, color: '#f6ffed' },
-        { value: 50000, color: '#fff2e8' },
-    ];
+    const denominations = [5000, 10000, 25000, 50000];
 
     const handleAddDenomination = (amount: number) => {
         const next = [...selectedDenominations, amount];
@@ -85,14 +79,13 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
         setSavingCustomer(true);
         router.post(
             route('debtors.store'),
-            { name: customerName.trim(), phone: customerPhone.trim() || null, stay_back: true },
+            { name: customerName.trim(), stay_back: true },
             {
                 preserveScroll: true,
                 preserveState: true,
                 onSuccess: () => {
                     setQuickCustomerOpen(false);
                     setCustomerName('');
-                    setCustomerPhone('');
                 },
                 onFinish: () => setSavingCustomer(false),
             }
@@ -124,7 +117,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 ]}
             >
                 <div>
-                    <div className="mb-2 rounded-md bg-gray-100 p-2 text-lg font-semibold tabular-nums">
+                    <div className="mb-2 rounded-md border border-gray-200 bg-gray-100 p-2.5 text-lg font-semibold text-gray-900 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-white">
                         {t('cashier.checkout.total', { amount: Number(total).toLocaleString('en-US') })}
                     </div>
 
@@ -150,7 +143,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
                     {paymentType !== 'cash' && (
                         <div className="mb-3">
-                            <label className="mb-1 block text-sm font-medium text-gray-700">
+                            <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-slate-200">
                                 {t('cashier.checkout.selectDebtor')}
                             </label>
                             <div className="flex gap-2">
@@ -174,7 +167,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                                         <div>
                                             <div>{option.label}</div>
                                             {option.data.description && (
-                                                <div className="text-xs text-red-600">{option.data.description}</div>
+                                                <div className="text-xs text-red-600 dark:text-red-400">{option.data.description}</div>
                                             )}
                                         </div>
                                     )}
@@ -187,7 +180,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     {paymentType !== 'debt' && (
                         <div>
                             <div className="mb-2">
-                                <label className="mb-1 block text-sm font-medium text-gray-700">
+                                <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-slate-200">
                                     {t('cashier.checkout.amountPaid')}
                                 </label>
                                 <InputNumber
@@ -209,7 +202,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                             {paymentType === 'cash' && (
                                 <>
                                     {selectedDenominations.length > 0 && (
-                                        <div className="mb-2 rounded border border-gray-200 bg-gray-50 p-1">
+                                        <div className="mb-2 rounded border border-gray-200 bg-gray-50 p-1.5 dark:border-slate-700 dark:bg-slate-800/80">
                                             <div className="flex flex-wrap gap-1">
                                                 {selectedDenominations.map((amount, index) => (
                                                     <Tag key={index} color="blue">
@@ -223,20 +216,17 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                                         </div>
                                     )}
 
-                                    <Row gutter={[4, 4]} className="mb-2">
-                                        {denominations.map((denom) => (
-                                            <Col span={12} key={denom.value}>
+                                    <Row gutter={[6, 6]} className="mb-2">
+                                        {denominations.map((amount) => (
+                                            <Col span={12} key={amount}>
                                                 <Button
-                                                    onClick={() => handleAddDenomination(denom.value)}
-                                                    style={{
-                                                        width: '100%',
-                                                        height: '34px',
-                                                        backgroundColor: denom.color,
-                                                        fontWeight: 'bold',
-                                                    }}
+                                                    block
+                                                    onClick={() => handleAddDenomination(amount)}
+                                                    style={{ height: 36, fontWeight: 600 }}
+                                                    className="tabular-nums"
                                                 >
-                                                    <PlusCircle size={15} className="inline me-1" />
-                                                    {Number(denom.value).toLocaleString()}
+                                                    <PlusCircle size={15} className="me-1 inline" />
+                                                    {Number(amount).toLocaleString()}
                                                 </Button>
                                             </Col>
                                         ))}
@@ -258,7 +248,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                             )}
 
                             {paymentType === 'cash' && change > 0 && (
-                                <div className="mt-2 rounded-md bg-emerald-50 p-2 text-base font-semibold text-emerald-700 tabular-nums">
+                                <div className="mt-2 rounded-md border border-emerald-300 bg-emerald-50 p-2 text-base font-semibold text-emerald-700 tabular-nums dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                                     {t('cashier.checkout.change')}: {change.toLocaleString()} {t('common.currency')}
                                 </div>
                             )}
@@ -266,7 +256,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     )}
 
                     {remainingDebt > 0 && (
-                        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                        <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
                             <div className="font-medium">{t('cashier.checkout.debtWarning')}</div>
                             <div className="tabular-nums">
                                 {t('cashier.checkout.debtAmount')}:{' '}
@@ -289,11 +279,12 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <div className="space-y-3">
                     <div>
                         <div className="mb-1 text-sm font-medium">{t('debtors.name')}</div>
-                        <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} autoFocus />
-                    </div>
-                    <div>
-                        <div className="mb-1 text-sm font-medium">{t('debtors.phone')}</div>
-                        <Input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
+                        <Input
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            onPressEnter={handleQuickCreateCustomer}
+                            autoFocus
+                        />
                     </div>
                 </div>
             </Modal>

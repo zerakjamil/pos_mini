@@ -14,6 +14,7 @@ class Product extends Model
 
     protected $fillable = [
         'name',
+        'unit_type',
         'barcode',
         'price',
         'batch_price',
@@ -27,11 +28,21 @@ class Product extends Model
     ];
     protected $casts = [
         'expiration_date' => 'date',
+        'price' => 'float',
+        'batch_price' => 'float',
+        'units_per_batch' => 'float',
+        'stock' => 'float',
+        'reorder_level' => 'float',
     ];
 
     protected $appends = [
         'days_until_expiration',
     ];
+
+    public function isWeighted(): bool
+    {
+        return ($this->unit_type ?? 'piece') === 'kg';
+    }
 
     /**
      * Get the category that owns the product.

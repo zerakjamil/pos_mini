@@ -24,6 +24,7 @@
     },
     "dependencies": {
         "@ant-design/pro-components": "^2.8.6",
+        "@ant-design/v5-patch-for-react-19": "^1.0.3",
         "@headlessui/react": "^2.2.0",
         "@inertiajs/react": "^2.0.0",
         "@radix-ui/react-avatar": "^1.1.3",

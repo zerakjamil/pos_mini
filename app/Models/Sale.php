@@ -28,6 +28,20 @@ class Sale extends Model
         'customer_name',
         'customer_phone',
         'cashier_name',
+        'idempotency_key',
+        'discount_amount',
+        'status',
+        'voided_at',
+        'voided_by',
+        'void_reason',
+    ];
+
+    protected $casts = [
+        'total_amount' => 'float',
+        'amount_paid' => 'float',
+        'change_amount' => 'float',
+        'discount_amount' => 'float',
+        'voided_at' => 'datetime',
     ];
 
     /**

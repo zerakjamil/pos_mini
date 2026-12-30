@@ -41,20 +41,23 @@ class HandleInertiaRequests extends Middleware
     {
         [$message, $author] = str(Inspiring::quotes()->random())->explode('-');
 
-        $storeName = config('app.name', 'POS Mini');
-        if (Schema::hasTable('store_settings')) {
-            $storeName = (string) StoreSetting::getValue('store_name', $storeName);
-        }
+        $settings = Schema::hasTable('store_settings')
+            ? StoreSetting::query()->pluck('value', 'key')->all()
+            : [];
+        $storeName = (string) ($settings['store_name'] ?? config('app.name', 'POS Mini'));
 
         return [
             ...parent::share($request),
             'name' => $storeName,
             'storeInfo' => [
                 'name' => $storeName,
-                'phone' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_phone', '') : '',
-                'address' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('store_address', '') : '',
-                'receiptMinAmount' => Schema::hasTable('store_settings') ? (float) StoreSetting::getValue('receipt_min_amount', 5000) : 5000.0,
-                'receiptPaperWidth' => Schema::hasTable('store_settings') ? (string) StoreSetting::getValue('receipt_paper_width', '80mm') : '80mm',
+                'phone' => (string) ($settings['store_phone'] ?? ''),
+                'address' => (string) ($settings['store_address'] ?? ''),
+                'receiptMinAmount' => (float) ($settings['receipt_min_amount'] ?? 5000),
+                'receiptPaperWidth' => (string) ($settings['receipt_paper_width'] ?? '80mm'),
+                'receiptPrintMode' => (string) ($settings['receipt_print_mode'] ?? 'direct'),
+                'receiptDitherMode' => (string) ($settings['receipt_dither_mode'] ?? 'adaptive'),
+                'receiptPrinterName' => (string) ($settings['receipt_printer_name'] ?? ''),
             ],
             'auth' => [
                 'user' => $request->user(),
@@ -64,6 +67,7 @@ class HandleInertiaRequests extends Middleware
                 'error' => $request->session()->get('error'),
                 'transaction_number' => $request->session()->get('transaction_number'),
                 'sale_id' => $request->session()->get('sale_id'),
+                'receipt' => $request->session()->get('receipt'),
                 'debt_id' => $request->session()->get('debt_id'),
                 'card_transaction_number' => $request->session()->get('card_transaction_number'),
                 'card_sale_id' => $request->session()->get('card_sale_id'),

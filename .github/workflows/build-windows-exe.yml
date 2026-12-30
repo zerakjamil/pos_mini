@@ -59,7 +59,7 @@ jobs:
           "@ | Set-Content -Path ".env" -Encoding ASCII
           php artisan key:generate --force
 
-      - name: Compile native Windows launcher (POSMini.exe)
+      - name: Compile native Windows launcher (POSMini.exe) and silent thermal printer (POSMiniPrint.exe)
         shell: pwsh
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -69,6 +69,11 @@ jobs:
             /r:System.Windows.Forms.dll /r:System.Drawing.dll `
             "windows\POSMiniLauncher.cs"
           if ($LASTEXITCODE -ne 0) { throw "Failed to compile POSMini.exe" }
+
+          & $csc /target:exe /out:"windows\stage\POSMiniPrint.exe" `
+            /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+            "windows\POSMiniPrint.cs"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile POSMiniPrint.exe" }
 
       - name: Stage application, portable PHP, and VC++ runtime
         shell: pwsh

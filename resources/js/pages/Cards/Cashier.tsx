@@ -1,6 +1,7 @@
+import MoneyTransferPanel, { type TransferService } from '@/components/cards/MoneyTransferPanel';
 import { useRtl } from '@/contexts/RtlContext';
 import AppLayout from '@/layouts/app-layout';
-import { printThermalReceipt, shouldAutoPrintReceipt } from '@/utils/receipt-printer';
+import { printThermalReceipt, sendDirectThermalPrint, shouldAutoPrintReceipt, type ReceiptData } from '@/utils/receipt-printer';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     Button,
@@ -24,7 +25,7 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { CreditCard, Plus, Trash2, UserPlus } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const { Title, Text } = Typography;
@@ -73,6 +74,7 @@ interface Props {
     cards: CardItem[];
     debtors: DebtorOption[];
     recentSales: RecentSale[];
+    transferServices?: TransferService[];
     canViewProfit?: boolean;
     todayStats: {
         sales_count: number;
@@ -83,11 +85,26 @@ interface Props {
     };
 }
 
-export default function CardsCashier({ cards, debtors, recentSales, canViewProfit = false, todayStats }: Props) {
+const DEFAULT_TRANSFER_SERVICES: TransferService[] = [
+    { name: 'FIB', step_amount: 25000, fee_per_step: 250 },
+    { name: 'QiCard', step_amount: 25000, fee_per_step: 250 },
+    { name: 'FastPay', step_amount: 25000, fee_per_step: 250 },
+    { name: 'ZainCash', step_amount: 25000, fee_per_step: 250 },
+];
+
+export default function CardsCashier({
+    cards,
+    debtors,
+    recentSales,
+    transferServices = DEFAULT_TRANSFER_SERVICES,
+    canViewProfit = false,
+    todayStats,
+}: Props) {
     const { t } = useTranslation();
     const { isRtl } = useRtl();
     const { flash, storeInfo, auth } = usePage().props as any;
 
+    const [activeMode, setActiveMode] = useState<'cards' | 'transfer'>('cards');
     const [selectedProvider, setSelectedProvider] = useState<string>('all');
     const [search, setSearch] = useState('');
     const [cart, setCart] = useState<CartEntry[]>([]);
@@ -97,6 +114,18 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
     const [dueDate, setDueDate] = useState<string>(dayjs().add(30, 'day').format('YYYY-MM-DD'));
     const [notes, setNotes] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
+    const idempotencyKeyRef = useRef<string>(
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `card-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    );
+    const resetIdempotencyKey = () => {
+        idempotencyKeyRef.current =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? crypto.randomUUID()
+                : `card-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    };
 
     const [newDebtorOpen, setNewDebtorOpen] = useState(false);
     const [newDebtorName, setNewDebtorName] = useState('');
@@ -176,7 +205,76 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
         setCart((prev) => prev.filter((i) => i.card_id !== cardId));
     };
 
+    const printCardOrTransferReceipt = (tx: string, receiptPayload: ReceiptData) => {
+        const minLimit = storeInfo?.receiptMinAmount ?? 5000;
+        const printMode = storeInfo?.receiptPrintMode || 'direct';
+        const runCardPrint = () => {
+            if (printMode === 'browser') {
+                printThermalReceipt(receiptPayload);
+                return;
+            }
+            sendDirectThermalPrint(receiptPayload).then((res) => {
+                if (res.ok) {
+                    message.success(t('receipt.printedDirectly', 'Receipt printed.'));
+                } else {
+                    const k = `card-print-fallback-${tx}`;
+                    message.warning({
+                        key: k,
+                        duration: 9,
+                        content: (
+                            <span className="inline-flex items-center gap-2">
+                                <span>{res.error || 'Printer unavailable.'}</span>
+                                <Button
+                                    size="small"
+                                    type="link"
+                                    style={{ padding: 0, height: 'auto' }}
+                                    onClick={() => {
+                                        message.destroy(k);
+                                        printThermalReceipt({ ...receiptPayload, preferPopup: true });
+                                    }}
+                                >
+                                    {t('receipt.printBrowser', 'Print in Browser')}
+                                </Button>
+                            </span>
+                        ),
+                    });
+                }
+            });
+        };
+        if (shouldAutoPrintReceipt(receiptPayload.total, minLimit)) {
+            runCardPrint();
+        } else {
+            const key = `card-receipt-${tx}`;
+            message.info({
+                key,
+                duration: 7,
+                content: (
+                    <span className="inline-flex items-center gap-2">
+                        <span>
+                            {t('receipt.skippedUnderLimit', {
+                                limit: Number(minLimit).toLocaleString(),
+                                defaultValue: 'Receipt not auto-printed (under {{limit}} IQD).',
+                            })}
+                        </span>
+                        <Button
+                            size="small"
+                            type="link"
+                            style={{ padding: 0, height: 'auto' }}
+                            onClick={() => {
+                                message.destroy(key);
+                                runCardPrint();
+                            }}
+                        >
+                            {t('receipt.printNow', 'Print Receipt')}
+                        </Button>
+                    </span>
+                ),
+            });
+        }
+    };
+
     const handleCompleteSale = () => {
+        if (submittingRef.current || submitting) return;
         if (cart.length === 0) {
             message.warning(t('cashier.transaction.emptyCartError'));
             return;
@@ -202,6 +300,7 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
         const snapshotChange = paymentType === 'cash' ? Math.max(0, amountPaid - totalRevenue) : 0;
         const snapshotDebt = paymentType === 'cash' ? 0 : Math.max(0, totalRevenue - snapshotPaid);
 
+        submittingRef.current = true;
         setSubmitting(true);
         router.post(
             route('cards.sell'),
@@ -209,7 +308,7 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                 items: cart.map((i) => ({
                     card_id: i.card_id,
                     quantity: i.quantity,
-                    sell_price: i.sell_price,
+                    sell_price: canViewProfit ? i.sell_price : undefined,
                     serial_or_pin: i.serial_or_pin || null,
                 })),
                 payment_type: paymentType,
@@ -217,6 +316,7 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                 debtor_id: paymentType === 'cash' ? null : selectedDebtor,
                 due_date: dueDate,
                 notes: notes || null,
+                idempotency_key: idempotencyKeyRef.current,
             },
             {
                 preserveScroll: true,
@@ -227,7 +327,7 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                             storeName: storeInfo?.name,
                             storePhone: storeInfo?.phone,
                             storeAddress: storeInfo?.address,
-                            ledgerLabel: isRtl ? 'فرۆشگای کارت' : 'Card Store',
+                            ledgerLabel: 'فرۆشگای کارت',
                             transactionNumber: tx,
                             cashierName: auth?.user?.name || undefined,
                             customerName: snapshotCustomer,
@@ -238,48 +338,27 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                             change: snapshotChange,
                             remainingDebt: snapshotDebt,
                             paperWidth: (storeInfo?.receiptPaperWidth || '80mm') as '58mm' | '80mm',
-                            isRtl,
+                            isRtl: true,
                             autoPrint: true,
                         };
-                        const minLimit = storeInfo?.receiptMinAmount ?? 5000;
-                        if (shouldAutoPrintReceipt(snapshotTotal, minLimit)) {
-                            printThermalReceipt(receiptPayload);
-                        } else {
-                            const key = `card-receipt-${tx}`;
-                            message.info({
-                                key,
-                                duration: 7,
-                                content: (
-                                    <span className="inline-flex items-center gap-2">
-                                        <span>
-                                            {t('receipt.skippedUnderLimit', {
-                                                limit: Number(minLimit).toLocaleString(),
-                                                defaultValue: 'Receipt not auto-printed (under {{limit}} IQD).',
-                                            })}
-                                        </span>
-                                        <Button
-                                            size="small"
-                                            type="link"
-                                            style={{ padding: 0, height: 'auto' }}
-                                            onClick={() => {
-                                                message.destroy(key);
-                                                printThermalReceipt(receiptPayload);
-                                            }}
-                                        >
-                                            {t('receipt.printNow', 'Print Receipt')}
-                                        </Button>
-                                    </span>
-                                ),
-                            });
-                        }
+                        printCardOrTransferReceipt(tx, receiptPayload);
                     }
                     setCart([]);
                     setNotes('');
                     setPaymentType('cash');
                     setAmountPaid(0);
                     setSelectedDebtor(null);
+                    resetIdempotencyKey();
                 },
-                onFinish: () => setSubmitting(false),
+                onError: (errors) => {
+                    const firstError = Object.values(errors).flat().join(' ') || 'Card sale could not be completed.';
+                    message.error(firstError);
+                    resetIdempotencyKey();
+                },
+                onFinish: () => {
+                    submittingRef.current = false;
+                    setSubmitting(false);
+                },
             }
         );
     };
@@ -396,6 +475,30 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                     )}
                 </Row>
 
+                <div>
+                    <Radio.Group
+                        value={activeMode}
+                        onChange={(e) => setActiveMode(e.target.value)}
+                        buttonStyle="solid"
+                        size="large"
+                    >
+                        <Radio.Button value="cards">{t('transfers.tabCards', 'Cards (Korek / Zain / FTTH)')}</Radio.Button>
+                        <Radio.Button value="transfer">{t('transfers.tabMoney', 'Send Money (FIB / QiCard)')}</Radio.Button>
+                    </Radio.Group>
+                </div>
+
+                {activeMode === 'transfer' ? (
+                    <MoneyTransferPanel
+                        services={transferServices}
+                        debtors={debtors}
+                        canViewProfit={canViewProfit}
+                        storeInfo={storeInfo}
+                        cashierName={auth?.user?.name || undefined}
+                        createdDebtorId={flash?.created_debtor?.id ? Number(flash.created_debtor.id) : null}
+                        onOpenNewDebtor={() => setNewDebtorOpen(true)}
+                        onCompleted={printCardOrTransferReceipt}
+                    />
+                ) : (
                 <Row gutter={[16, 16]}>
                     <Col xs={24} lg={14}>
                         <Card
@@ -530,14 +633,20 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                                                 </Col>
                                                 <Col span={14}>
                                                     <div className="text-xs text-gray-500">{t('cards.fields.sellPrice', 'Sell Price')}</div>
-                                                    <InputNumber
-                                                        size="small"
-                                                        style={{ width: '100%' }}
-                                                        min={0}
-                                                        value={item.sell_price}
-                                                        onChange={(v) => updateCartItem(item.card_id, { sell_price: Number(v || 0) })}
-                                                        addonAfter={t('common.currency')}
-                                                    />
+                                                    {canViewProfit ? (
+                                                        <InputNumber
+                                                            size="small"
+                                                            style={{ width: '100%' }}
+                                                            min={0}
+                                                            value={item.sell_price}
+                                                            onChange={(v) => updateCartItem(item.card_id, { sell_price: Number(v || 0) })}
+                                                            addonAfter={t('common.currency')}
+                                                        />
+                                                    ) : (
+                                                        <div className="flex h-[24px] items-center rounded border border-gray-200 bg-gray-50 px-2 text-xs font-medium tabular-nums dark:border-slate-700 dark:bg-slate-800">
+                                                            {formatIqd(item.sell_price)}
+                                                        </div>
+                                                    )}
                                                 </Col>
                                             </Row>
                                             <Input
@@ -660,6 +769,7 @@ export default function CardsCashier({ cards, debtors, recentSales, canViewProfi
                         </Card>
                     </Col>
                 </Row>
+                )}
 
                 {recentSales.length > 0 && (
                     <Card title={t('cards.recentSales', 'Recent Card Sales')} size="small">

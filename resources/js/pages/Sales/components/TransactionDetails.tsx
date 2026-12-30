@@ -24,7 +24,9 @@ const TransactionDetails: React.FC<TransactionDetailsProps> = ({ sale }) => {
           {sale.cashier_name}
         </Descriptions.Item>
         <Descriptions.Item label={t('sales.paymentMethod')}>
-          {t(`sales.paymentMethods.${sale.payment_method}`)}
+          {(sale as any).payment_status === 'partial'
+            ? 'Partial'
+            : t(`sales.paymentMethods.${sale.payment_method}`)}
         </Descriptions.Item>
         <Descriptions.Item label={t('sales.totalAmount')}>
           {t('sales.currency')} {Number(sale.total_amount).toLocaleString()}

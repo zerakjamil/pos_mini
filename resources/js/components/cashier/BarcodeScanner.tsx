@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, forwardRef, useImperativeHandle, useCallback } from 'react';
-import { Input, Button, Space } from 'antd';
+import { Input, Button, Space, type InputRef } from 'antd';
 import { BarcodeOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -16,88 +16,94 @@ const BarcodeScanner = forwardRef<BarcodeScannerRef, BarcodeScannerProps>(
   ({ onBarcodeScan, onProductLookup }, ref) => {
     const { t } = useTranslation();
     const [barcode, setBarcode] = useState<string>('');
-    const [barcodeBuffer, setBarcodeBuffer] = useState<string>('');
-    const [barcodeTimeout, setBarcodeTimeoutRef] = useState<NodeJS.Timeout | null>(null);
-    const [lastScannedBarcode, setLastScannedBarcode] = useState<string>('');
-    const [lastScanTime, setLastScanTime] = useState<number>(0);
-    const inputRef = useRef<Input>(null);
-
-    const scanCooldown = 1500;
-
-    useImperativeHandle(ref, () => ({
-      focusInput: () => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-        }
-      }
-    }));
+    const inputRef = useRef<InputRef>(null);
+    const bufferRef = useRef<string>('');
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastScanRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
+    const onBarcodeScanRef = useRef(onBarcodeScan);
 
     useEffect(() => {
-      if (inputRef.current) {
-        inputRef.current.focus();
-      }
+      onBarcodeScanRef.current = onBarcodeScan;
+    }, [onBarcodeScan]);
+
+    const focusInput = useCallback(() => {
+      inputRef.current?.focus();
     }, []);
 
-    const processBarcode = useCallback((scannedBarcode: string) => {
-      const currentTime = Date.now();
+    useImperativeHandle(ref, () => ({ focusInput }), [focusInput]);
 
-      if (
-        scannedBarcode === lastScannedBarcode &&
-        currentTime - lastScanTime < scanCooldown
-      ) {
-        console.log('Duplicate scan detected and ignored');
+    useEffect(() => {
+      focusInput();
+    }, [focusInput]);
+
+    const processBarcode = useCallback((raw: string) => {
+      const code = raw.trim();
+      if (!code) return;
+
+      const now = Date.now();
+      if (code === lastScanRef.current.code && now - lastScanRef.current.time < 120) {
         return;
       }
 
-      setLastScannedBarcode(scannedBarcode);
-      setLastScanTime(currentTime);
+      lastScanRef.current = { code, time: now };
+      onBarcodeScanRef.current(code);
+    }, []);
 
-      onBarcodeScan(scannedBarcode);
-    }, [lastScannedBarcode, lastScanTime, onBarcodeScan]);
-
+    // Global capture for fast USB HID scanners when the barcode input is NOT focused
     useEffect(() => {
+      const resetBuffer = () => {
+        bufferRef.current = '';
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+      };
+
       const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+        const target = document.activeElement as HTMLElement | null;
+        const isBarcodeInput = target === inputRef.current?.input;
+        if (isBarcodeInput) return;
+
         if (
-          document.activeElement instanceof HTMLInputElement &&
-          document.activeElement !== inputRef.current?.input
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement ||
+          target?.isContentEditable
         ) {
           return;
         }
 
-        if (e.key === 'Enter' && barcodeBuffer) {
-          e.preventDefault();
-          processBarcode(barcodeBuffer);
-          setBarcodeBuffer('');
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          if (bufferRef.current.length >= 2) {
+            e.preventDefault();
+            processBarcode(bufferRef.current);
+          }
+          resetBuffer();
           return;
         }
 
-        if (/^[a-zA-Z0-9]$/.test(e.key)) {
-          if (barcodeTimeout) clearTimeout(barcodeTimeout);
-
-          const newTimeout = setTimeout(() => {
-            setBarcodeBuffer('');
-          }, 100);
-
-          setBarcodeTimeoutRef(newTimeout);
-          setBarcodeBuffer(prev => prev + e.key);
+        if (e.key.length === 1 && /^[a-zA-Z0-9\-_./]$/.test(e.key)) {
+          if (timerRef.current) clearTimeout(timerRef.current);
+          bufferRef.current += e.key;
+          timerRef.current = setTimeout(resetBuffer, 150);
         }
       };
 
       window.addEventListener('keydown', handleKeyDown);
       return () => {
         window.removeEventListener('keydown', handleKeyDown);
-        if (barcodeTimeout) clearTimeout(barcodeTimeout);
+        resetBuffer();
       };
-    }, [barcodeBuffer, barcodeTimeout, onBarcodeScan, lastScannedBarcode, lastScanTime, processBarcode]);
+    }, [processBarcode]);
 
     const handleSubmit = () => {
-      if (barcode.trim()) {
-        processBarcode(barcode.trim());
-        setBarcode('');
-        if (inputRef.current) {
-          inputRef.current.focus();
-        }
-      }
+      const code = barcode.trim();
+      if (!code) return;
+      processBarcode(code);
+      setBarcode('');
+      focusInput();
     };
 
     return (

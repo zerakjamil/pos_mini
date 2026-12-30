@@ -21,6 +21,13 @@ const TransactionItemsTable: React.FC<TransactionItemsTableProps> = ({ items, to
       title: t('sales.items.quantity'),
       dataIndex: 'quantity',
       key: 'quantity',
+      render: (qty: number, record: TransactionItem) => {
+        if (record.unit_type === 'kg') {
+          const clean = Number(qty || 0).toFixed(3).replace(/\.?0+$/, '');
+          return <span className="tabular-nums">{clean || '0'} kg</span>;
+        }
+        return <span className="tabular-nums">{Math.round(Number(qty || 0))}</span>;
+      },
     },
     {
       title: t('sales.items.unitPrice'),

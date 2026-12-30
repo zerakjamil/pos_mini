@@ -25,6 +25,11 @@ class CardSale extends Model
         'customer_name',
         'customer_phone',
         'notes',
+        'idempotency_key',
+        'status',
+        'voided_at',
+        'voided_by',
+        'void_reason',
     ];
 
     protected $casts = [
@@ -33,6 +38,7 @@ class CardSale extends Model
         'total_profit' => 'float',
         'amount_paid' => 'float',
         'change_amount' => 'float',
+        'voided_at' => 'datetime',
     ];
 
     public function user(): BelongsTo

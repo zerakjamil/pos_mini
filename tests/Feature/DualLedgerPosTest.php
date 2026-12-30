@@ -59,8 +59,8 @@ test('main store multi-item sale calculates exact profit without double-counting
         ])
         ->assertRedirect(route('cashier'));
 
-    expect($p1->fresh()->stock)->toBe(18);
-    expect($p2->fresh()->stock)->toBe(9);
+    expect((float) $p1->fresh()->stock)->toBe(18.0);
+    expect((float) $p2->fresh()->stock)->toBe(9.0);
 
     $sale = Sale::firstOrFail();
     expect((float) $sale->total_amount)->toBe(9000.0);
@@ -103,7 +103,7 @@ test('main store partial sale records main ledger debt and rejects overselling',
             'change' => 0,
         ])
         ->assertSessionHas('error');
-    expect($product->fresh()->stock)->toBe(2);
+    expect((float) $product->fresh()->stock)->toBe(2.0);
 
     // Partial payment: 6000 paid now, 4000 debt on main ledger
     $this->actingAs($this->supervisor)

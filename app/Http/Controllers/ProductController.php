@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\{Inertia, Response};
 
@@ -25,20 +26,22 @@ class ProductController extends Controller
                 ? round((float) $product->batch_price / (float) $product->units_per_batch, 2)
                 : 0.0;
             $unitProfit = round((float) $product->price - $unitCost, 2);
-            $boxProfit = round($unitProfit * max(1, (int) ($product->units_per_batch ?? 1)), 2);
+            $batchUnits = max(0.001, (float) ($product->units_per_batch ?? 1));
+            $boxProfit = round($unitProfit * $batchUnits, 2);
 
             return [
                 'id' => $product->id,
                 'key' => (string)$product->id,
                 'name' => $product->name,
+                'unit_type' => $product->unit_type ?? 'piece',
                 'price' => (float) $product->price,
                 'batch_price' => $isSupervisor ? (float) ($product->batch_price ?? 0) : null,
-                'units_per_batch' => $isSupervisor ? (int) ($product->units_per_batch ?? 1) : null,
+                'units_per_batch' => $isSupervisor ? (float) ($product->units_per_batch ?? 1) : null,
                 'unit_cost' => $isSupervisor ? $unitCost : null,
                 'unit_profit' => $isSupervisor ? $unitProfit : null,
                 'box_profit' => $isSupervisor ? $boxProfit : null,
                 'category' => $product->category ? $product->category->name : 'Uncategorized',
-                'stock' => $product->stock,
+                'stock' => (float) $product->stock,
                 'barcode' => $product->barcode ?? '',
                 'expiring_soon' => $product->isExpiringSoon(),
                 'expired' => $product->isExpired(),
@@ -64,16 +67,17 @@ public function show(Product $product): Response
     $productData = [
         'id' => $product->id,
         'name' => $product->name,
-        'price' => $product->price,
-        'batch_price' => $product->batch_price,
-        'units_per_batch' => $product->units_per_batch,
+        'unit_type' => $product->unit_type ?? 'piece',
+        'price' => (float) $product->price,
+        'batch_price' => (float) ($product->batch_price ?? 0),
+        'units_per_batch' => (float) ($product->units_per_batch ?? 1),
         'category' => $product->category ? [
             'id' => $product->category->id,
             'name' => $product->category->name,
         ] : null,
-        'stock' => $product->stock,
+        'stock' => (float) $product->stock,
         'barcode' => $product->barcode,
-        'reorder_level' => $product->reorder_level,
+        'reorder_level' => (float) ($product->reorder_level ?? 0),
         'brand' => $product->brand,
         'expiration_date' => $product->expiration_date,
         'days_until_expiration' => $product->days_until_expiration,
@@ -99,9 +103,10 @@ public function show(Product $product): Response
                     'id' => (string)$product->id,
                     'key' => (string)$product->id,
                     'name' => $product->name,
-                    'price' => $product->price,
+                    'unit_type' => $product->unit_type ?? 'piece',
+                    'price' => (float) $product->price,
                     'category' => $product->category ? $product->category->name : 'Uncategorized',
-                    'stock' => $product->stock,
+                    'stock' => (float) $product->stock,
                     'barcode' => $product->barcode ?? '',
                     'available' => $product->stock > 0,
                     'low_stock' => $product->isLowStock(),
@@ -252,19 +257,41 @@ public function show(Product $product): Response
             $barcodeRule .= '|unique:products,barcode,' . $productId;
         }
 
-        return $request->validate([
+        $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'unit_type' => ['nullable', Rule::in(['piece', 'kg'])],
             'price' => 'required|numeric|min:0',
             'category_id' => 'required|exists:categories,id',
-            'stock' => 'required|integer|min:0',
+            'stock' => 'required|numeric|min:0',
             'barcode' => $barcodeRule,
-            'reorder_level' => 'nullable|integer|min:0',
+            'reorder_level' => 'nullable|numeric|min:0',
             'brand' => 'nullable|string|max:255',
             'image' => 'nullable|image|max:2048',
             'expiration_date' => 'nullable|date',
             'batch_price' => 'required|numeric|min:0',
-            'units_per_batch' => 'required|integer|min:1',
+            'units_per_batch' => 'required|numeric|gt:0',
         ]);
+
+        $validated['unit_type'] = $validated['unit_type'] ?? 'piece';
+        if ($validated['unit_type'] === 'piece') {
+            $validated['stock'] = (float) round((float) $validated['stock']);
+            $validated['units_per_batch'] = max(1.0, (float) round((float) $validated['units_per_batch']));
+            if (isset($validated['reorder_level'])) {
+                $validated['reorder_level'] = (float) round((float) $validated['reorder_level']);
+            }
+        } else {
+            $validated['stock'] = round((float) $validated['stock'], 3);
+            $validated['units_per_batch'] = max(0.001, round((float) $validated['units_per_batch'], 3));
+            if (isset($validated['reorder_level'])) {
+                $validated['reorder_level'] = round((float) $validated['reorder_level'], 3);
+            }
+        }
+
+        if (isset($validated['barcode']) && trim((string) $validated['barcode']) === '') {
+            $validated['barcode'] = null;
+        }
+
+        return $validated;
     }
 
     /**
@@ -303,13 +330,14 @@ public function show(Product $product): Response
         return [
             'id' => $product->id,
             'name' => $product->name,
-            'price' => $product->price,
-            'batch_price' => $product->batch_price,
-            'units_per_batch' => $product->units_per_batch,
+            'unit_type' => $product->unit_type ?? 'piece',
+            'price' => (float) $product->price,
+            'batch_price' => (float) ($product->batch_price ?? 0),
+            'units_per_batch' => (float) ($product->units_per_batch ?? 1),
             'category_id' => $product->category_id,
-            'stock' => $product->stock,
+            'stock' => (float) $product->stock,
             'barcode' => $product->barcode,
-            'reorder_level' => $product->reorder_level,
+            'reorder_level' => (float) ($product->reorder_level ?? 0),
             'brand' => $product->brand,
             'expiration_date' => $product->expiration_date,
             'image_path' => $product->image_path ? Storage::url($product->image_path) : null,

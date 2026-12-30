@@ -9,16 +9,14 @@ use App\Http\Controllers\{
     DebtController,
     DebtorController,
     DebtPaymentController,
+    OperationsController,
+    PrinterController,
     ProductController,
     ReportsController,
-    SafeAccountController,
-    SafeTransactionController,
     SalesController,
-    StoreSettingsController,
-    UserController
+    StoreSettingsController
 };
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
 Route::get('/', function () {
     if (!auth()->check()) {
@@ -29,14 +27,12 @@ Route::get('/', function () {
         : redirect()->route('dashboard');
 });
 
-Route::get('/home', function () {
-    return Inertia::render('Home');
-})->name('home');
-
 Route::middleware(['auth', 'verified'])->group(function () {
     // Accessible to both Admin (Supervisor) and Cashier (counter operations only)
     Route::get('/products', [ProductController::class, 'index'])->name('product.index');
     Route::get('/sales', [SalesController::class, 'index'])->name('sales.index');
+    Route::post('/sales/print-direct', [PrinterController::class, 'printDirect'])->name('sales.print-direct');
+    Route::get('/sales/receipt/{transactionNumber}', [SalesController::class, 'getByTransactionNumber'])->name('sales.receipt');
     Route::get('/sales/{sale}', [SalesController::class, 'show'])->name('sales.show');
     Route::get('/cashier', [ProductController::class, 'cashier'])->name('cashier');
     Route::post('/sales', [SalesController::class, 'store'])->name('sales.store');
@@ -44,6 +40,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Card Cashier (counter selling only; profit & cost stripped for cashiers)
     Route::get('/cards/cashier', [CardController::class, 'cashier'])->name('cards.cashier');
     Route::post('/cards/sell', [CardController::class, 'sell'])->name('cards.sell');
+    Route::post('/cards/transfer', [CardController::class, 'sendMoney'])->name('cards.transfer');
 
     // Quick-add customer name during credit checkout (no access to ledger/edit/delete)
     Route::post('debtors', [DebtorController::class, 'store'])->name('debtors.store');
@@ -67,14 +64,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('debts/{debt}/payments', [DebtPaymentController::class, 'store'])
             ->name('debts.payments.store');
 
+        Route::post('/sales/{sale}/void', [SalesController::class, 'void'])->name('sales.void');
+
         // Card Store management (cost prices, stock, profit, debts admin)
         Route::prefix('cards')->name('cards.')->group(function () {
             Route::get('/', [CardController::class, 'index'])->name('index');
             Route::post('/', [CardController::class, 'store'])->name('store');
+            Route::put('/transfer-services', [CardController::class, 'updateTransferServices'])->name('transfer-services.update');
             Route::put('/{card}', [CardController::class, 'update'])->name('update');
             Route::post('/{card}/restock', [CardController::class, 'restock'])->name('restock');
             Route::delete('/{card}', [CardController::class, 'destroy'])->name('destroy');
             Route::get('/sales', [CardController::class, 'sales'])->name('sales');
+            Route::post('/sales/{cardSale}/void', [CardController::class, 'voidSale'])->name('sales.void');
             Route::get('/debts', [CardController::class, 'debts'])->name('debts');
         });
 
@@ -91,19 +92,20 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Profit Reports (Main Store partners vs Card Store owner)
         Route::get('/reports', [ReportsController::class, 'index'])->name('reports.index');
 
-        // Categories & Settings
+        // Categories
         Route::resource('categories', CategoryController::class);
-        Route::resource('users', UserController::class);
 
-        // Safe accounts
-        Route::resource('safe-accounts', SafeAccountController::class);
-        Route::resource('safe-transactions', SafeTransactionController::class);
-        Route::get('/my-account/{accountNumber}', [SafeAccountController::class, 'myAccount'])->name('my-account');
-        Route::post('/transfer-funds', [SafeTransactionController::class, 'transferFunds'])->name('transfer-funds');
+        // Daily Cash Close (Z-Report), Expenses & Audit Log
+        Route::get('/operations', [OperationsController::class, 'index'])->name('operations.index');
+        Route::post('/operations/expenses', [OperationsController::class, 'storeExpense'])->name('operations.expenses.store');
+        Route::delete('/operations/expenses/{expense}', [OperationsController::class, 'destroyExpense'])->name('operations.expenses.destroy');
+        Route::post('/operations/close-day', [OperationsController::class, 'closeDay'])->name('operations.close-day');
 
         // Store & Partners
         Route::get('/settings/store', [StoreSettingsController::class, 'edit'])->name('settings.store');
         Route::put('/settings/store', [StoreSettingsController::class, 'update'])->name('settings.store.update');
+        Route::get('/settings/printer/status', [PrinterController::class, 'status'])->name('settings.printer.status');
+        Route::post('/settings/printer/test', [PrinterController::class, 'testPrint'])->name('settings.printer.test');
 
         // Store Data Import / Export (Move catalog or full store to another market)
         Route::get('/data-transfer', [DataTransferController::class, 'index'])->name('data-transfer.index');

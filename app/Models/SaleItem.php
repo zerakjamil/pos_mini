@@ -14,6 +14,7 @@ class SaleItem extends Model
         'sale_id',
         'product_id',
         'product_name',
+        'unit_type',
         'quantity',
         'unit_price',
         'unit_cost',
@@ -21,7 +22,7 @@ class SaleItem extends Model
     ];
 
     protected $casts = [
-        'quantity' => 'integer',
+        'quantity' => 'float',
         'unit_price' => 'float',
         'unit_cost' => 'float',
         'subtotal' => 'float',

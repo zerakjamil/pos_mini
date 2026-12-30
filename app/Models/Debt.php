@@ -65,10 +65,10 @@ class Debt extends Model
         if ($this->balance <= 0) {
             $this->balance = 0;
             $this->status = 'paid';
+        } elseif ($this->due_date && $this->due_date->copy()->endOfDay()->isPast()) {
+            $this->status = 'overdue';
         } elseif ($this->balance < $this->amount) {
             $this->status = 'partial';
-        } elseif ($this->due_date && $this->due_date->isPast()) {
-            $this->status = 'overdue';
         } else {
             $this->status = 'pending';
         }

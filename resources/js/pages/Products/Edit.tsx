@@ -18,6 +18,7 @@ import React from 'react';
     interface ProductType {
         id: number;
         name: string;
+        unit_type?: 'piece' | 'kg';
         barcode?: string;
         brand?: string;
         category_id: number;
@@ -28,11 +29,13 @@ import React from 'react';
         reorder_level?: number;
         expiration_date?: string;
         image_url?: string;
+        image_path?: string | null;
     }
 
     interface ProductData {
         id?: number;
         name: string;
+        unit_type?: 'piece' | 'kg';
         barcode: string;
         brand: string;
         category_id: number | undefined;
@@ -45,6 +48,7 @@ import React from 'react';
         expiration_date: any; // Will be changed to dayjs object
         image: any; // Keep any for now since it can be File or null
         image_url?: string;
+        image_path?: string | null;
     }
 
     const Edit: React.FC = () => {
@@ -80,6 +84,7 @@ import React from 'react';
         const formattedProduct: ProductData = {
             id: product.id,
             name: product.name || '',
+            unit_type: product.unit_type === 'kg' ? 'kg' : 'piece',
             barcode: product.barcode || '',
             brand: product.brand || '',
             category_id: product.category_id,
@@ -90,7 +95,8 @@ import React from 'react';
             reorder_level: product.reorder_level || 0,
             expiration_date: product.expiration_date ? dayjs(product.expiration_date) : null,
             image: null,
-            image_url: product.image_url
+            image_url: product.image_url,
+            image_path: product.image_path ?? product.image_url ?? null,
         };
 
         return (

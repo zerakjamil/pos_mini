@@ -18,8 +18,11 @@ class RegisteredUserController extends Controller
     /**
      * Show the registration page.
      */
-    public function create(): Response
+    public function create(): Response|RedirectResponse
     {
+        if (User::count() > 0) {
+            return redirect()->route('login')->with('status', 'Registration is closed. Ask the admin to create your account.');
+        }
         return Inertia::render('auth/register');
     }
 
@@ -30,6 +33,10 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        if (User::count() > 0) {
+            return redirect()->route('login')->with('status', 'Registration is closed. Ask the admin to create your account.');
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,
@@ -40,6 +47,8 @@ class RegisteredUserController extends Controller
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
+            'role' => 'supervisor',
+            'email_verified_at' => now(),
         ]);
 
         event(new Registered($user));

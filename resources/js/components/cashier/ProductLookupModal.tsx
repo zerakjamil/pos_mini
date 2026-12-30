@@ -40,10 +40,17 @@ const ProductLookupModal: React.FC<ProductLookupModalProps> = ({ visible, produc
                 filterOption={(input, option) =>
                     (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
                 }
-                options={Array.isArray(products) ? products.map((product) => ({
-                    value: product.id,
-                    label: `${product.name} - ${t('common.currency')} ${formatPrice(product.price)} (${product.stock > 0 ? t('cashier.productLookup.inStock', { stock: product.stock }) : 'Out of Stock'})`
-                })) : []}
+                options={Array.isArray(products) ? products.map((product) => {
+                    const isKg = product.unit_type === 'kg';
+                    const stockLabel = isKg
+                        ? `${Number(product.stock || 0).toFixed(3).replace(/\.?0+$/, '')} ${t('weight.kgUnit', 'kg')}`
+                        : String(product.stock);
+                    const priceLabel = `${formatPrice(product.price)} ${t('common.currency')}${isKg ? `/${t('weight.kgUnit', 'kg')}` : ''}`;
+                    return {
+                        value: product.id,
+                        label: `${product.name}${isKg ? ` [${t('weight.kgUnit', 'kg')}]` : ''} - ${priceLabel} (${product.stock > 0 ? t('cashier.productLookup.inStock', { stock: stockLabel }) : 'Out of Stock'})`
+                    };
+                }) : []}
             />
         </Modal>
     );
